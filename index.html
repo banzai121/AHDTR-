@@ -1182,11 +1182,11 @@
         // ==========================================
         const SITE_CONFIG = {
             facilityName: "Care Facility IT Helpdesk",
-            hfRepo: "unsloth/gemma-4-E2B-it-GGUF",
-            hfFile: "gemma-4-E2B-it-UD-Q4_K_XL.gguf", // Or "gemma-4-E2B-it-Q3_K_S.gguf" for lower-RAM phones
-            maxMemoryTurns: 6, // Remembers the last 6 messages in the conversation
+            hfRepo: "ggml-org/gemma-3-1b-it-GGUF",
+            hfFile: "gemma-3-1b-it-Q4_K_M.gguf", 
+            maxMemoryTurns: 10,
             contextSize: 2048,
-            // Note: Omitting <|think|> keeps Gemma 4 E2B in fast, direct-response mode
+     
             systemPrompt: `You are a concise, friendly AI IT Support Specialist for a healthcare facility. Respond warmly to greetings. Remember previous troubleshooting steps suggested in this conversation. Provide clear, direct 1-2 sentence troubleshooting steps under 50 words. Never ask for or repeat patient or resident medical information. If an issue is unresolved or urgent, advise the user to type 'submit ticket'.`
         };
 
@@ -1203,11 +1203,11 @@
 
         // CYCLING UNDERTALE REFUSAL DIALOGUE
         const REFUSAL_DIALOGUES = [
-            "* Flowey: Howdy! In this portal, it's TROUBLESHOOT or BE TROUBLESHOOTED! Stick to IT support questions!",
-            "* Sans: geez kid... i'm on break. ask me a computer or hardware question.",
-            "* Papyrus: NYEH HEH HEH! THAT IS NOT AN IT HELPDESK QUESTION! ASK ABOUT HARDWARE OR NETWORK ERRORS!",
-            "* Toriel: My child, please ask a question regarding your computer, tablet, or software issue so we may help you.",
-            "* Undyne: NGAAAAAH! THAT'S NOT A HELPDESK TICKET! ASK AN ACTUAL TECHNICAL QUESTION!"
+            "*Please stick to IT/Helpdesk related questions*"
+            "*this is off topic*"
+            "*try again*" 
+            "*HuH?*"
+            
         ];
         let refusalIndex = 0;
 
