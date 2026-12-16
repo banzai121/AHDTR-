@@ -1175,8 +1175,18 @@
 
     <!-- WLLAMA WASM LOCAL LLM ENGINE (GEMMA 4 E2B + MULTI-TURN MEMORY + HF CDN CACHING) -->
     <script type="module">
+
+        window.addEventListener('error', (e) => {
+            const el = document.getElementById('aiLoadStatus');
+            if (el) {
+                el.innerText = "❌ Script Error: " + e.message;
+                el.style.color = "#ff5555";
+            }
+        });
+        
         import { Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2.3.7/esm/index.js';
 
+        
         // ==========================================
         // REUSABLE DEPLOYMENT CONFIG (EDIT PER CLIENT)
         // ==========================================
