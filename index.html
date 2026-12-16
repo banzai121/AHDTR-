@@ -1173,69 +1173,77 @@
     </script>
 
 
-    <!-- WLLAMA WASM LOCAL LLM ENGINE + 15-MINUTE CHAT SLA & TICKET ESCALATION -->
+    <!-- WLLAMA WASM LOCAL LLM ENGINE (GEMMA 4 E2B + MULTI-TURN MEMORY + HF CDN CACHING) -->
     <script type="module">
-        import { Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@1.4.1/esm/index.js';
+        import { Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2.3.7/esm/index.js';
 
+        // ==========================================
+        // REUSABLE DEPLOYMENT CONFIG (EDIT PER CLIENT)
+        // ==========================================
+        const SITE_CONFIG = {
+            facilityName: "Care Facility IT Helpdesk",
+            hfRepo: "unsloth/gemma-4-E2B-it-GGUF",
+            hfFile: "gemma-4-E2B-it-UD-Q4_K_XL.gguf", // Or "gemma-4-E2B-it-Q3_K_S.gguf" for lower-RAM phones
+            maxMemoryTurns: 6, // Remembers the last 6 messages in the conversation
+            contextSize: 2048,
+            // Note: Omitting <|think|> keeps Gemma 4 E2B in fast, direct-response mode
+            systemPrompt: `You are a concise, friendly AI IT Support Specialist for a healthcare facility. Respond warmly to greetings. Remember previous troubleshooting steps suggested in this conversation. Provide clear, direct 1-2 sentence troubleshooting steps under 50 words. Never ask for or repeat patient or resident medical information. If an issue is unresolved or urgent, advise the user to type 'submit ticket'.`
+        };
 
         let wllamaInstance = null;
         let isModelLoaded = false;
         let isGenerating = false;
         let abortGeneration = false;
 
-
         // 15-MINUTE CHAT SLA TIMER TRACKING
         let chatStartTime = null;
         let timerInterval = null;
-        let chatTranscript = [];
+        let chatHistory = [];
         let autoEscalated = false;
-
 
         // CYCLING UNDERTALE REFUSAL DIALOGUE
         const REFUSAL_DIALOGUES = [
             "* Flowey: Howdy! In this portal, it's TROUBLESHOOT or BE TROUBLESHOOTED! Stick to IT support questions!",
             "* Sans: geez kid... i'm on break. ask me a computer or hardware question.",
             "* Papyrus: NYEH HEH HEH! THAT IS NOT AN IT HELPDESK QUESTION! ASK ABOUT HARDWARE OR NETWORK ERRORS!",
-            "* Toriel: My child, please ask a question regarding your computer, console, or software issue so we may help you.",
+            "* Toriel: My child, please ask a question regarding your computer, tablet, or software issue so we may help you.",
             "* Undyne: NGAAAAAH! THAT'S NOT A HELPDESK TICKET! ASK AN ACTUAL TECHNICAL QUESTION!"
         ];
         let refusalIndex = 0;
 
-
-        // ALLOW GREETINGS ("hi", "hello", "hey") AND TICKET COMMANDS
         function isOffTopicQuery(text) {
+            if (chatHistory.length > 0) return false;
+
             const t = text.toLowerCase().trim();
             const greetings = ["hi", "hello", "hey", "greetings", "howdy", "good morning", "good afternoon", "thanks", "thank you", "help", "support"];
             if (greetings.includes(t) || greetings.some(g => t.startsWith(g + " ") || t.endsWith(" " + g))) {
                 return false;
             }
 
-
-            const techKeywords = ["computer", "pc", "chromebook", "windows", "mac", "xbox", "ps5", "playstation", "switch", "wifi", "network", "internet", "vpn", "crash", "black", "screen", "error", "login", "password", "mfa", "app", "software", "hardware", "outage", "bug", "boot", "freeze", "slow", "driver", "ticket", "human", "escalate", "agent"];
+            const techKeywords = [
+                "computer", "pc", "chromebook", "windows", "mac", "ipad", "tablet", "phone",
+                "wifi", "network", "internet", "vpn", "crash", "black", "screen", "error",
+                "login", "password", "mfa", "app", "software", "hardware", "outage", "bug",
+                "boot", "freeze", "slow", "driver", "ticket", "human", "escalate", "agent",
+                "printer", "scanner", "pager", "call light", "cart", "chart", "ehr", "tv", "cable"
+            ];
             return !techKeywords.some(kw => t.includes(kw));
         }
 
-
-             function isExplicitTicketRequest(text) {
-                    const isQuestion = /\b(how|where|can i|what is|way to|should i)\b/i.test(text);
-                    const isTicketIntent = /\b(submit|create|open|log)\b.*\bticket\b/i.test(text) || text.toLowerCase().includes("escalate");
-                        return isTicketIntent && !isQuestion;
+        function isExplicitTicketRequest(text) {
+            const isQuestion = /\b(how|where|can i|what is|way to|should i)\b/i.test(text);
+            const isTicketIntent = /\b(submit|create|open|log)\b.*\bticket\b/i.test(text) || text.toLowerCase().includes("escalate");
+            return isTicketIntent && !isQuestion;
         }
 
-
-        // START 15-MINUTE CHAT SESSION TIMER
         function startChatSlaTimer() {
             if (chatStartTime) return;
             chatStartTime = Date.now();
 
-
             timerInterval = setInterval(() => {
                 const elapsedSeconds = Math.floor((Date.now() - chatStartTime) / 1000);
-                const remainingSeconds = 900 - elapsedSeconds; // 15 minutes = 900s
-
-
+                const remainingSeconds = 900 - elapsedSeconds;
                 const displayEl = document.getElementById('sessionSlaTimerDisplay');
-
 
                 if (remainingSeconds <= 0) {
                     clearInterval(timerInterval);
@@ -1250,159 +1258,169 @@
             }, 1000);
         }
 
+        function triggerDraftPreview(reason = "User Requested Escalation") {
+            autoEscalated = true;
+            const chatWindow = document.getElementById('chatWindow');
 
-        // TRIGGER AUTOMATIC TICKET ESCALATION
-       function triggerDraftPreview(reason = "User Requested Escalation") {
-    autoEscalated = true;
-    const chatWindow = document.getElementById('chatWindow');
+            const firstUserMsg = chatHistory.find(m => m.role === 'user');
+            const cleanTitle = firstUserMsg ? firstUserMsg.text.substring(0, 45) : "User Chat Escalation";
+            const summaryDesc = chatHistory.length > 0
+                ? chatHistory.map(m => `${m.role === 'user' ? 'User' : 'AI'}: ${m.text}`).join(" | ")
+                : "Escalated chat session.";
 
+            const draftMsg = document.createElement('div');
+            draftMsg.className = 'chat-msg bot';
+            draftMsg.innerHTML = `
+                <div>* [AI DRAFT]: Review details before submitting to human IT staff:</div>
+                <div style="border: 2px dashed var(--accent-yellow); padding: 8px; margin-top: 6px; background: #111;">
+                    <div><strong>TITLE:</strong> ${cleanTitle}</div>
+                    <div><strong>REASON:</strong> ${reason}</div>
+                    <button class="btn" style="margin-top: 8px;" onclick="confirmChatTicket('${cleanTitle.replace(/'/g, "\\'")}', '${summaryDesc.replace(/'/g, "\\'")}')">CONFIRM & SUBMIT TICKET</button>
+                </div>
+            `;
 
-    const firstUserQuery = chatTranscript.find(t => t.startsWith("User: ")) || "User Chat Escalation";
-    const cleanTitle = firstUserQuery.replace("User: ", "").substring(0, 45);
-    const summaryDesc = chatTranscript.length > 0 ? chatTranscript.join(" | ") : "Escalated chat session.";
+            chatWindow.appendChild(draftMsg);
+            chatWindow.scrollTop = chatWindow.scrollHeight;
+        }
 
+        window.confirmChatTicket = function(title, transcript) {
+            const autoTicket = {
+                title: `[Escalated] ${title}`,
+                email: prompt("Please enter your email address for ticket updates:", "staff@facility.local") || "chat.user@helpdesk.local",
+                category: "Hardware",
+                desc: `Transcript History:\n${transcript}`,
+                tried: "Attempted 15-minute AI Specialist Chat self-service"
+            };
 
-    const draftMsg = document.createElement('div');
-    draftMsg.className = 'chat-msg bot';
-    draftMsg.innerHTML = `
-        <div>* [AI DRAFT]: Review details before submitting to human IT staff:</div>
-        <div style="border: 2px dashed var(--accent-yellow); padding: 8px; margin-top: 6px; background: #111;">
-            <div><strong>TITLE:</strong> ${cleanTitle}</div>
-            <div><strong>REASON:</strong> ${reason}</div>
-            <button class="btn" style="margin-top: 8px;" onclick="confirmChatTicket('${cleanTitle.replace(/'/g, "\\'")}', '${summaryDesc.replace(/'/g, "\\'")}')">CONFIRM & SUBMIT TICKET</button>
-        </div>
-    `;
-
-
-    chatWindow.appendChild(draftMsg);
-    chatWindow.scrollTop = chatWindow.scrollHeight;
-}
-
-
-window.confirmChatTicket = function(title, transcript) {
-    const autoTicket = {
-        title: `[Escalated] ${title}`,
-        email: prompt("Please enter your email address for ticket updates:", "user@domain.com") || "chat.user@helpdesk.local",
-        category: "Hardware",
-        desc: `Transcript History:\n${transcript}`,
-        tried: "Attempted 15-minute AI Specialist Chat self-service"
-    };
-
-
-    if (typeof window.createTicket === 'function') {
-        window.createTicket(null, autoTicket);
-    }
-};
-
-
-
-
-       async function initWllama() {
-    if (!wllamaInstance) {
-        updateAIStatus("Initializing WebAssembly worker...", "#ffff55");
-        
-        const CONFIG_PATHS = {
-            'single-thread/wllama.js': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@1.4.1/esm/single-thread/wllama.js',
-            'single-thread/wllama.wasm': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@1.4.1/esm/single-thread/wllama.wasm',
-            'multi-thread/wllama.js': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@1.4.1/esm/multi-thread/wllama.js',
-            'multi-thread/wllama.wasm': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@1.4.1/esm/multi-thread/wllama.wasm',
-            'multi-thread/wllama.worker.mjs': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@1.4.1/esm/multi-thread/wllama.worker.mjs',
+            if (typeof window.createTicket === 'function') {
+                window.createTicket(null, autoTicket);
+            }
         };
 
-        wllamaInstance = new Wllama(CONFIG_PATHS);
-    }
-    return wllamaInstance;
-}
+        async function initWllama() {
+            if (!wllamaInstance) {
+                updateAIStatus("Initializing Gemma 4 WASM worker...", "#ffff55");
 
-        const DEFAULT_MODEL_CONFIG = {
-            type: 'hf',
-            repo: 'Qwen/Qwen2.5-0.5B-Instruct-GGUF',
-            file: 'qwen2.5-0.5b-instruct-q4_k_m.gguf'
-        };
+                const CONFIG_PATHS = {
+                    'single-thread/wllama.wasm': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2.3.7/esm/single-thread/wllama.wasm',
+                    'multi-thread/wllama.wasm': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2.3.7/esm/multi-thread/wllama.wasm',
+                };
 
+                wllamaInstance = new Wllama(CONFIG_PATHS);
+            }
+            return wllamaInstance;
+        }
 
         async function bootActiveModel() {
             showProgressBar(true);
+            isModelLoaded = false;
+
             try {
                 const wllama = await initWllama();
-                updateAIStatus(`Connecting to AI Engine...`, "#ffff55");
+                updateAIStatus("Downloading/Caching Gemma 4 E2B (First-time setup)...", "#ffff55");
 
+                await wllama.loadModelFromHF(SITE_CONFIG.hfRepo, SITE_CONFIG.hfFile, {
+                    n_ctx: SITE_CONFIG.contextSize,
+                    n_threads: 1,
+                    useCache: true,
+                    progressCallback: ({ loaded, total }) => {
+                        if (total > 0) {
+                            const pct = Math.round((loaded / total) * 100);
+                            setProgressBar(pct);
+                            updateAIStatus(`Downloading/Caching Gemma 4 E2B: ${pct}%`, "#ffff55");
+                        }
+                    }
+                });
 
-                // SPEED OPTIMIZATION 1: 
-                const threads = 1;
-
-
-                
-await wllama.loadModelFromUrl(
-    "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
-    {
-        n_ctx: 1024,
-        n_threads: threads,
-        progressCallback: ({ loaded, total }) => {
-            const pct = Math.round((loaded / total) * 100);
-            setProgressBar(pct);
-            updateAIStatus("Streaming AI Engine: " + pct + "%", "#ffff55");
-        }
-    }
-);
                 isModelLoaded = true;
-                updateAIStatus("✓ Qwen 2.5 High-Speed Engine Active", "var(--accent-green)");
+                updateAIStatus("✓ Gemma 4 E2B Engine Active (Cached)", "var(--accent-green)");
                 showProgressBar(false);
-           } catch (err) {
-    const errorMsg = (err && err.message) ? err.message : String(err);
-    updateAIStatus("❌ AI Engine Error: " + errorMsg, "#ff5555");
-    showProgressBar(false);
-}
+            } catch (err) {
+                const errorMsg = (err && err.message) ? err.message : String(err);
+                updateAIStatus("❌ AI Engine Error: " + errorMsg, "#ff5555");
+                showProgressBar(false);
+            }
         }
 
+        window.loadManualGGUF = async function(event) {
+            const file = event.target.files[0];
+            if (!file) return;
 
-        // HIGH-SPEED CHAT HANDLER WITH GREETING & TICKET DISPATCH
+            showProgressBar(true);
+            isModelLoaded = false;
+            try {
+                if (wllamaInstance) {
+                    await wllamaInstance.exit();
+                    wllamaInstance = null;
+                }
+                const wllama = await initWllama();
+                updateAIStatus(`Loading ${file.name}...`, "#ffff55");
+                await wllama.loadModel([file], {
+                    n_ctx: SITE_CONFIG.contextSize,
+                    n_threads: 1
+                });
+                isModelLoaded = true;
+                updateAIStatus(`✓ Custom Model Active: ${file.name}`, "var(--accent-green)");
+                showProgressBar(false);
+            } catch (err) {
+                updateAIStatus("❌ Failed to load custom GGUF: " + err.message, "#ff5555");
+                showProgressBar(false);
+            }
+        };
+
+        window.resetToDefaultModel = async function() {
+            if (wllamaInstance) {
+                await wllamaInstance.exit();
+                wllamaInstance = null;
+            }
+            chatHistory = [];
+            await bootActiveModel();
+        };
+
+        // BUILD GEMMA 4 PROMPT WITH OFFICIAL <|turn> AND <turn|> TOKENS + MULTI-TURN MEMORY
+        function buildGemma4Prompt(latestUserQuery) {
+            const recentTurns = chatHistory.slice(-(SITE_CONFIG.maxMemoryTurns - 1));
+            let prompt = `<|turn>system\n${SITE_CONFIG.systemPrompt}<turn|>\n`;
+
+            recentTurns.forEach((turn) => {
+                prompt += `<|turn>${turn.role}\n${turn.text}<turn|>\n`;
+            });
+
+            prompt += `<|turn>user\n${latestUserQuery}<turn|>\n<|turn>model\n`;
+            return prompt;
+        }
+
         window.handleChatSubmit = async function(e) {
             if (e) e.preventDefault();
             const inputEl = document.getElementById('chatInput');
             const sendBtn = document.getElementById('sendBtn');
 
-
-            // IF ALREADY GENERATING -> STOP IMMEDIATELY
             if (isGenerating) {
                 abortGeneration = true;
                 return;
             }
 
-
             const query = inputEl.value.trim();
             if (!query) return;
 
-
-            // Start 15-Minute SLA Timer on First Chat Input
             startChatSlaTimer();
-
 
             const chatWindow = document.getElementById('chatWindow');
 
-
-            // Render User Query
             const userMsg = document.createElement('div');
             userMsg.className = 'chat-msg user';
             userMsg.innerText = query;
             chatWindow.appendChild(userMsg);
 
-
             inputEl.value = "";
             chatWindow.scrollTop = chatWindow.scrollHeight;
 
-
-            chatTranscript.push(`User: ${query}`);
-
-
-            // CHECK EXPLICIT TICKET CREATION REQUEST
             if (isExplicitTicketRequest(query)) {
-                triggerDraftPreview("Direct User Request in Chat"); 
-                return; 
+                chatHistory.push({ role: 'user', text: query });
+                triggerDraftPreview("Direct User Request in Chat");
+                return;
             }
 
-
-            // CHECK OFF-TOPIC INTENT -> TRIGGER UNDERTALE REFUSAL
             if (isOffTopicQuery(query)) {
                 const refusalMsg = document.createElement('div');
                 refusalMsg.className = 'chat-msg bot';
@@ -1414,58 +1432,55 @@ await wllama.loadModelFromUrl(
                 return;
             }
 
-
-            // Render Bot Stream Box
             const botMsg = document.createElement('div');
             botMsg.className = 'chat-msg bot';
-            botMsg.innerText = "* [AI Specialist reasoning...]";
+            botMsg.innerText = "* [Gemma 4 reasoning...]";
             chatWindow.appendChild(botMsg);
             chatWindow.scrollTop = chatWindow.scrollHeight;
 
-
-            // Dynamic Send/Stop UI State
             isGenerating = true;
             abortGeneration = false;
             sendBtn.innerText = "STOP [X]";
             sendBtn.classList.add("btn-stop");
 
-
-            // Play blip ONCE at start of submission
             if (typeof playTextBlip === 'function') playTextBlip();
-
 
             if (!isModelLoaded || !wllamaInstance) {
                 setTimeout(() => {
-                    const fallbackReply = "Greetings! For " + query + ", try checking your power cables, performing a hard refresh, or verifying network connections. If unresolved, type 'submit ticket' to escalate!";
+                    const fallbackReply = "Greetings! For " + query + ", try checking power cables, restarting the device, or toggling Wi-Fi off and on. If unresolved, type 'submit ticket' to escalate!";
                     botMsg.innerText = "* [AI IT Specialist]: " + fallbackReply;
-                    chatTranscript.push(`Bot: ${fallbackReply}`);
+                    chatHistory.push({ role: 'user', text: query });
+                    chatHistory.push({ role: 'model', text: fallbackReply });
                     resetSendButton();
                 }, 200);
                 return;
             }
 
-
             try {
-                const systemInstructions = `You are a concise, friendly AI IT Support Specialist. Respond warmly to greetings ('Hi', 'Hello'). Provide short, direct 1-2 sentence troubleshooting steps under 45 words. If an issue is complex, advise the user to type 'submit ticket'.`;
-                const formattedPrompt = `<|im_start|>system\n${systemInstructions}<|im_end|>\n<|im_start|>user\n${query}<|im_end|>\n<|im_start|>assistant\n`;
-
-
+                const formattedPrompt = buildGemma4Prompt(query);
                 let tokenCount = 0;
-
+                let finalResponseText = "";
 
                 await wllamaInstance.createCompletion(formattedPrompt, {
-                    nPredict: 100,      // SPEED OPTIMIZATION 3: Cap max tokens to 100
-                    temp: 0.2,          // Low temperature for direct sampling
+                    nPredict: 140,
+                    temp: 1.0,
+                    top_p: 0.95,
+                    top_k: 64,
                     penalty_repeat: 1.1,
                     onNewToken: (token, piece, currentText) => {
                         if (abortGeneration) {
                             throw new Error("GENERATION_CANCELLED");
                         }
-                        
-                        // SPEED OPTIMIZATION 4: Update text WITHOUT playTextBlip() per token
-                        botMsg.innerText = "* [AI IT Specialist]:\n" + currentText;
-                        
-                        // SPEED OPTIMIZATION 5: Throttle scroll re-renders to every 4 tokens
+                        if (currentText.includes("<turn|>")) {
+                            abortGeneration = true;
+                        }
+                        // Strip Gemma 4 control tokens if any leak into output
+                        finalResponseText = currentText
+                            .replace(/<\|channel>thought[\s\S]*?<channel\|>/g, "")
+                            .replace(/<turn\|>/g, "")
+                            .trim();
+                        botMsg.innerText = "* [AI IT Specialist]:\n" + finalResponseText;
+
                         tokenCount++;
                         if (tokenCount % 4 === 0) {
                             chatWindow.scrollTop = chatWindow.scrollHeight;
@@ -1473,20 +1488,18 @@ await wllama.loadModelFromUrl(
                     }
                 });
 
-
-                chatTranscript.push(`Bot: ${botMsg.innerText}`);
+                chatHistory.push({ role: 'user', text: query });
+                chatHistory.push({ role: 'model', text: finalResponseText });
             } catch (err) {
                 if (err.message === "GENERATION_CANCELLED") {
                     botMsg.innerText += "\n\n* [ Generation Stopped by User ]";
                 } else {
-                    botMsg.innerText = `* [AI IT Specialist]: Step 1: Power cycle device. Step 2: Clear browser cache. If unresolved, type 'submit ticket' to escalate to human staff.`;
+                    botMsg.innerText = `* [AI IT Specialist]: Step 1: Restart the device. Step 2: Check network/Wi-Fi connection. If unresolved, type 'submit ticket' to escalate to human staff.`;
                 }
             }
 
-
             resetSendButton();
         };
-
 
         function resetSendButton() {
             const sendBtn = document.getElementById('sendBtn');
@@ -1496,7 +1509,6 @@ await wllama.loadModelFromUrl(
             sendBtn.classList.remove("btn-stop");
         }
 
-
         function updateAIStatus(msg, color) {
             const el = document.getElementById('aiLoadStatus');
             if (el) {
@@ -1505,18 +1517,15 @@ await wllama.loadModelFromUrl(
             }
         }
 
-
         function showProgressBar(show) {
             const el = document.getElementById('progressBarBg');
             if (el) el.style.display = show ? 'block' : 'none';
         }
 
-
         function setProgressBar(pct) {
             const el = document.getElementById('progressBarFill');
             if (el) el.style.width = `${pct}%`;
         }
-
 
         window.addEventListener('DOMContentLoaded', () => {
             bootActiveModel();
