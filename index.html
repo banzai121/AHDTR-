@@ -1173,20 +1173,21 @@
     </script>
 
 
-    <!-- WLLAMA WASM LOCAL LLM ENGINE (GEMMA 3 + MULTI-TURN MEMORY + LOCAL/FALLBACK HOSTING) -->
+    <!-- WLLAMA WASM LOCAL LLM ENGINE (GEMMA 4 E2B + MULTI-TURN MEMORY + HF CDN CACHING) -->
     <script type="module">
-        import { Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/index.js';
+        import { Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2.3.7/esm/index.js';
 
         // ==========================================
         // REUSABLE DEPLOYMENT CONFIG (EDIT PER CLIENT)
         // ==========================================
         const SITE_CONFIG = {
             facilityName: "Care Facility IT Helpdesk",
-            localModelPath: "./gemma-3-1b-it-Q4_K_M.gguf",
-            fallbackRemoteUrl: "https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf",
+            hfRepo: "unsloth/gemma-4-E2B-it-GGUF",
+            hfFile: "gemma-4-E2B-it-UD-Q4_K_XL.gguf", // Or "gemma-4-E2B-it-Q3_K_S.gguf" for lower-RAM phones
             maxMemoryTurns: 6, // Remembers the last 6 messages in the conversation
             contextSize: 2048,
-            systemPrompt: `You are a concise, friendly AI IT Support Specialist for a healthcare facility. Respond warmly to greetings. Remember previous troubleshooting steps suggested in this conversation. Provide clear, direct 1-2 sentence troubleshooting steps under 50 words. Never ask for or repeat patient/resident medical information. If an issue is unresolved or urgent, advise the user to type 'submit ticket'.`
+            // Note: Omitting <|think|> keeps Gemma 4 E2B in fast, direct-response mode
+            systemPrompt: `You are a concise, friendly AI IT Support Specialist for a healthcare facility. Respond warmly to greetings. Remember previous troubleshooting steps suggested in this conversation. Provide clear, direct 1-2 sentence troubleshooting steps under 50 words. Never ask for or repeat patient or resident medical information. If an issue is unresolved or urgent, advise the user to type 'submit ticket'.`
         };
 
         let wllamaInstance = null;
@@ -1197,7 +1198,7 @@
         // 15-MINUTE CHAT SLA TIMER TRACKING
         let chatStartTime = null;
         let timerInterval = null;
-        let chatHistory = []; // Structured memory: [{ role: 'user' | 'model', text: '...' }]
+        let chatHistory = [];
         let autoEscalated = false;
 
         // CYCLING UNDERTALE REFUSAL DIALOGUE
@@ -1210,9 +1211,7 @@
         ];
         let refusalIndex = 0;
 
-        // ALLOW GREETINGS, FOLLOW-UPS, AND TECH QUERIES
         function isOffTopicQuery(text) {
-            // If a troubleshooting conversation is already active, allow natural follow-ups ("it didn't work", "still broken", "done")
             if (chatHistory.length > 0) return false;
 
             const t = text.toLowerCase().trim();
@@ -1237,7 +1236,6 @@
             return isTicketIntent && !isQuestion;
         }
 
-        // START 15-MINUTE CHAT SESSION TIMER
         function startChatSlaTimer() {
             if (chatStartTime) return;
             chatStartTime = Date.now();
@@ -1260,7 +1258,6 @@
             }, 1000);
         }
 
-        // TRIGGER AUTOMATIC TICKET ESCALATION
         function triggerDraftPreview(reason = "User Requested Escalation") {
             autoEscalated = true;
             const chatWindow = document.getElementById('chatWindow');
@@ -1302,14 +1299,11 @@
 
         async function initWllama() {
             if (!wllamaInstance) {
-                updateAIStatus("Initializing Gemma 3 WASM worker...", "#ffff55");
+                updateAIStatus("Initializing Gemma 4 WASM worker...", "#ffff55");
 
                 const CONFIG_PATHS = {
-                    'single-thread/wllama.js': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/single-thread/wllama.js',
-                    'single-thread/wllama.wasm': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/single-thread/wllama.wasm',
-                    'multi-thread/wllama.js': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/multi-thread/wllama.js',
-                    'multi-thread/wllama.wasm': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/multi-thread/wllama.wasm',
-                    'multi-thread/wllama.worker.mjs': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/multi-thread/wllama.worker.mjs',
+                    'single-thread/wllama.wasm': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2.3.7/esm/single-thread/wllama.wasm',
+                    'multi-thread/wllama.wasm': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2.3.7/esm/multi-thread/wllama.wasm',
                 };
 
                 wllamaInstance = new Wllama(CONFIG_PATHS);
@@ -1323,31 +1317,23 @@
 
             try {
                 const wllama = await initWllama();
-                const loadOptions = {
+                updateAIStatus("Downloading/Caching Gemma 4 E2B (First-time setup)...", "#ffff55");
+
+                await wllama.loadModelFromHF(SITE_CONFIG.hfRepo, SITE_CONFIG.hfFile, {
                     n_ctx: SITE_CONFIG.contextSize,
-                    n_threads: 1, // Safe across phones, tablets, and older office PCs
-                    useCache: true, // Caches model in browser storage after first load
+                    n_threads: 1,
+                    useCache: true,
                     progressCallback: ({ loaded, total }) => {
                         if (total > 0) {
                             const pct = Math.round((loaded / total) * 100);
                             setProgressBar(pct);
-                            updateAIStatus(`Loading Gemma 3 Engine: ${pct}%`, "#ffff55");
+                            updateAIStatus(`Downloading/Caching Gemma 4 E2B: ${pct}%`, "#ffff55");
                         }
                     }
-                };
-
-                // Try loading from local server folder first; fall back to Hugging Face if not present
-                try {
-                    updateAIStatus("Checking local server for Gemma 3...", "#ffff55");
-                    await wllama.loadModelFromUrl(SITE_CONFIG.localModelPath, loadOptions);
-                } catch (localErr) {
-                    console.warn("Local GGUF not found, falling back to remote URL:", localErr);
-                    updateAIStatus("Downloading Gemma 3 (First-time cache)...", "#ffff55");
-                    await wllama.loadModelFromUrl(SITE_CONFIG.fallbackRemoteUrl, loadOptions);
-                }
+                });
 
                 isModelLoaded = true;
-                updateAIStatus("✓ Gemma 3 1B Engine Active (Cached)", "var(--accent-green)");
+                updateAIStatus("✓ Gemma 4 E2B Engine Active (Cached)", "var(--accent-green)");
                 showProgressBar(false);
             } catch (err) {
                 const errorMsg = (err && err.message) ? err.message : String(err);
@@ -1356,7 +1342,6 @@
             }
         }
 
-        // TAB 4 MASTER CONTROLS: MANUAL .GGUF FILE LOADER & RESET
         window.loadManualGGUF = async function(event) {
             const file = event.target.files[0];
             if (!file) return;
@@ -1392,29 +1377,19 @@
             await bootActiveModel();
         };
 
-        // BUILD GEMMA 3 PROMPT WITH MULTI-TURN CONVERSATION MEMORY
-        function buildGemmaPrompt(latestUserQuery) {
+        // BUILD GEMMA 4 PROMPT WITH OFFICIAL <|turn> AND <turn|> TOKENS + MULTI-TURN MEMORY
+        function buildGemma4Prompt(latestUserQuery) {
             const recentTurns = chatHistory.slice(-(SITE_CONFIG.maxMemoryTurns - 1));
-            let prompt = "";
+            let prompt = `<|turn>system\n${SITE_CONFIG.systemPrompt}<turn|>\n`;
 
-            // Prepend system instructions to the first user turn (standard Gemma 3 format)
-            if (recentTurns.length === 0) {
-                prompt += `<start_of_turn>user\n[System Instructions: ${SITE_CONFIG.systemPrompt}]\n\n${latestUserQuery}<end_of_turn>\n<start_of_turn>model\n`;
-            } else {
-                recentTurns.forEach((turn, index) => {
-                    if (index === 0 && turn.role === 'user') {
-                        prompt += `<start_of_turn>user\n[System Instructions: ${SITE_CONFIG.systemPrompt}]\n\n${turn.text}<end_of_turn>\n`;
-                    } else {
-                        prompt += `<start_of_turn>${turn.role}\n${turn.text}<end_of_turn>\n`;
-                    }
-                });
-                prompt += `<start_of_turn>user\n${latestUserQuery}<end_of_turn>\n<start_of_turn>model\n`;
-            }
+            recentTurns.forEach((turn) => {
+                prompt += `<|turn>${turn.role}\n${turn.text}<turn|>\n`;
+            });
 
+            prompt += `<|turn>user\n${latestUserQuery}<turn|>\n<|turn>model\n`;
             return prompt;
         }
 
-        // CHAT HANDLER WITH GEMMA 3 STREAMING & MEMORY
         window.handleChatSubmit = async function(e) {
             if (e) e.preventDefault();
             const inputEl = document.getElementById('chatInput');
@@ -1432,7 +1407,6 @@
 
             const chatWindow = document.getElementById('chatWindow');
 
-            // Render User Query
             const userMsg = document.createElement('div');
             userMsg.className = 'chat-msg user';
             userMsg.innerText = query;
@@ -1441,14 +1415,12 @@
             inputEl.value = "";
             chatWindow.scrollTop = chatWindow.scrollHeight;
 
-            // CHECK EXPLICIT TICKET CREATION REQUEST
             if (isExplicitTicketRequest(query)) {
                 chatHistory.push({ role: 'user', text: query });
                 triggerDraftPreview("Direct User Request in Chat");
                 return;
             }
 
-            // CHECK OFF-TOPIC INTENT -> TRIGGER UNDERTALE REFUSAL
             if (isOffTopicQuery(query)) {
                 const refusalMsg = document.createElement('div');
                 refusalMsg.className = 'chat-msg bot';
@@ -1460,10 +1432,9 @@
                 return;
             }
 
-            // Render Bot Stream Box
             const botMsg = document.createElement('div');
             botMsg.className = 'chat-msg bot';
-            botMsg.innerText = "* [Gemma 3 reasoning...]";
+            botMsg.innerText = "* [Gemma 4 reasoning...]";
             chatWindow.appendChild(botMsg);
             chatWindow.scrollTop = chatWindow.scrollHeight;
 
@@ -1486,20 +1457,28 @@
             }
 
             try {
-                const formattedPrompt = buildGemmaPrompt(query);
+                const formattedPrompt = buildGemma4Prompt(query);
                 let tokenCount = 0;
                 let finalResponseText = "";
 
                 await wllamaInstance.createCompletion(formattedPrompt, {
                     nPredict: 140,
-                    temp: 0.3,
+                    temp: 1.0,
+                    top_p: 0.95,
+                    top_k: 64,
                     penalty_repeat: 1.1,
-                    stopTokens: ["<end_of_turn>"],
                     onNewToken: (token, piece, currentText) => {
                         if (abortGeneration) {
                             throw new Error("GENERATION_CANCELLED");
                         }
-                        finalResponseText = currentText.replace(/<end_of_turn>/g, "").trim();
+                        if (currentText.includes("<turn|>")) {
+                            abortGeneration = true;
+                        }
+                        // Strip Gemma 4 control tokens if any leak into output
+                        finalResponseText = currentText
+                            .replace(/<\|channel>thought[\s\S]*?<channel\|>/g, "")
+                            .replace(/<turn\|>/g, "")
+                            .trim();
                         botMsg.innerText = "* [AI IT Specialist]:\n" + finalResponseText;
 
                         tokenCount++;
@@ -1551,6 +1530,6 @@
         window.addEventListener('DOMContentLoaded', () => {
             bootActiveModel();
         });
-    </script> 
+    </script>
 </body>
 </html>
