@@ -1495,7 +1495,7 @@
                 let finalResponseText = "";
 
                 await wllamaInstance.createCompletion({
-                    formattedPrompt, 
+                    prompt: formattedPrompt, 
                     nPredict: 140,
                     sampling: {
                         temp: 0.4,
