@@ -1211,8 +1211,16 @@
 
     <!-- WLLAMA WASM LOCAL LLM ENGINE + GEMMA 3 1B + MULTI-TURN MEMORY + 15-MINUTE CHAT SLA -->
     <script type="module">
-        import { Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@1.4.1/esm/index.js';
+       import { Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/index.js';
+       import WasmFromCDN from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/wasm-from-cdn.js';
 
+async function initWllama() {
+    if (!wllamaInstance) {
+        updateAIStatus("Initializing WebAssembly worker...", "#ffff55");
+        wllamaInstance = new Wllama(WasmFromCDN);
+    }
+    return wllamaInstance;
+}
         const SITE_CONFIG = {
             facilityName: "Care Facility IT Helpdesk",
             hfRepo: "ggml-org/gemma-3-1b-it-GGUF",
