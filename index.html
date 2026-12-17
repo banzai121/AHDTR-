@@ -1173,30 +1173,52 @@
     </script>
 
 
-    <!-- WLLAMA WASM LOCAL LLM ENGINE (GEMMA 4 E2B + MULTI-TURN MEMORY + HF CDN CACHING) -->
+   <!-- ON-SCREEN DIAGNOSTIC CATCHER (NO F12 NEEDED) -->
+    <script>
+        (function() {
+            const setDiag = (msg, color) => {
+                const el = document.getElementById('aiLoadStatus');
+                if (el) {
+                    el.innerText = "Status: " + msg;
+                    el.style.color = color;
+                }
+            };
+
+            window.addEventListener('error', (e) => {
+                setDiag("❌ Error: " + (e.message || "Script/Module failed to load"), "#ff5555");
+            });
+
+            window.addEventListener('unhandledrejection', (e) => {
+                const reason = e.reason ? (e.reason.message || String(e.reason)) : "Unknown promise error";
+                setDiag("❌ Rejected: " + reason, "#ff5555");
+            });
+
+            // Quick check: if still stuck after 3 seconds, test if the wllama CDN is reachable
+            setTimeout(() => {
+                const el = document.getElementById('aiLoadStatus');
+                if (el && el.innerText.includes("Initializing WASM Engine")) {
+                    setDiag("Checking CDN connection...", "#ffff55");
+                    fetch('https://cdn.jsdelivr.net/npm/@wllama/wllama@1.4.1/esm/index.js', { method: 'HEAD' })
+                        .then(res => {
+                            if (!res.ok) setDiag(`❌ CDN HTTP ${res.status} (version/path not found)`, "#ff5555");
+                            else setDiag("❌ CDN reachable, but module script didn't start", "#ff5555");
+                        })
+                        .catch(() => setDiag("❌ Network/School filter blocked jsdelivr.net CDN", "#ff5555"));
+                }
+            }, 3000);
+        })();
+    </script>
+
+    <!-- WLLAMA WASM LOCAL LLM ENGINE + GEMMA 3 1B + MULTI-TURN MEMORY + 15-MINUTE CHAT SLA -->
     <script type="module">
+        import { Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@1.4.1/esm/index.js';
 
-        window.addEventListener('error', (e) => {
-            const el = document.getElementById('aiLoadStatus');
-            if (el) {
-                el.innerText = "❌ Script Error: " + e.message;
-                el.style.color = "#ff5555";
-            }
-        });
-        
-        import { Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2.3.7/esm/index.js';
-
-        
-        // ==========================================
-        // REUSABLE DEPLOYMENT CONFIG (EDIT PER CLIENT)
-        // ==========================================
         const SITE_CONFIG = {
             facilityName: "Care Facility IT Helpdesk",
             hfRepo: "ggml-org/gemma-3-1b-it-GGUF",
-            hfFile: "gemma-3-1b-it-Q4_K_M.gguf", 
-            maxMemoryTurns: 10,
+            hfFile: "gemma-3-1b-it-Q4_K_M.gguf",
+            maxMemoryTurns: 6,
             contextSize: 2048,
-     
             systemPrompt: `You are a concise, friendly AI IT Support Specialist for a healthcare facility. Respond warmly to greetings. Remember previous troubleshooting steps suggested in this conversation. Provide clear, direct 1-2 sentence troubleshooting steps under 50 words. Never ask for or repeat patient or resident medical information. If an issue is unresolved or urgent, advise the user to type 'submit ticket'.`
         };
 
@@ -1213,11 +1235,11 @@
 
         // CYCLING UNDERTALE REFUSAL DIALOGUE
         const REFUSAL_DIALOGUES = [
-            "*Please stick to IT/Helpdesk related questions*"
-            "*this is off topic*"
-            "*try again*" 
-            "*HuH?*"
-            
+            "* Flowey: Howdy! In this portal, it's TROUBLESHOOT or BE TROUBLESHOOTED! Stick to IT support questions!",
+            "* Sans: geez kid... i'm on break. ask me a computer or hardware question.",
+            "* Papyrus: NYEH HEH HEH! THAT IS NOT AN IT HELPDESK QUESTION! ASK ABOUT HARDWARE OR NETWORK ERRORS!",
+            "* Toriel: My child, please ask a question regarding your computer, tablet, or software issue so we may help you.",
+            "* Undyne: NGAAAAAH! THAT'S NOT A HELPDESK TICKET! ASK AN ACTUAL TECHNICAL QUESTION!"
         ];
         let refusalIndex = 0;
 
@@ -1309,11 +1331,14 @@
 
         async function initWllama() {
             if (!wllamaInstance) {
-                updateAIStatus("Initializing Gemma 4 WASM worker...", "#ffff55");
+                updateAIStatus("Initializing WebAssembly worker...", "#ffff55");
 
                 const CONFIG_PATHS = {
-                    'single-thread/wllama.wasm': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2.3.7/esm/single-thread/wllama.wasm',
-                    'multi-thread/wllama.wasm': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2.3.7/esm/multi-thread/wllama.wasm',
+                    'single-thread/wllama.js': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@1.4.1/esm/single-thread/wllama.js',
+                    'single-thread/wllama.wasm': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@1.4.1/esm/single-thread/wllama.wasm',
+                    'multi-thread/wllama.js': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@1.4.1/esm/multi-thread/wllama.js',
+                    'multi-thread/wllama.wasm': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@1.4.1/esm/multi-thread/wllama.wasm',
+                    'multi-thread/wllama.worker.mjs': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@1.4.1/esm/multi-thread/wllama.worker.mjs',
                 };
 
                 wllamaInstance = new Wllama(CONFIG_PATHS);
@@ -1327,23 +1352,22 @@
 
             try {
                 const wllama = await initWllama();
-                updateAIStatus("Downloading/Caching Gemma 4 E2B (First-time setup)...", "#ffff55");
+                updateAIStatus("Connecting to Gemma 3 1B...", "#ffff55");
 
                 await wllama.loadModelFromHF(SITE_CONFIG.hfRepo, SITE_CONFIG.hfFile, {
                     n_ctx: SITE_CONFIG.contextSize,
                     n_threads: 1,
-                    useCache: true,
                     progressCallback: ({ loaded, total }) => {
                         if (total > 0) {
                             const pct = Math.round((loaded / total) * 100);
                             setProgressBar(pct);
-                            updateAIStatus(`Downloading/Caching Gemma 4 E2B: ${pct}%`, "#ffff55");
+                            updateAIStatus(`Streaming AI Engine: ${pct}%`, "#ffff55");
                         }
                     }
                 });
 
                 isModelLoaded = true;
-                updateAIStatus("✓ Gemma 4 E2B Engine Active (Cached)", "var(--accent-green)");
+                updateAIStatus("✓ Gemma 3 1B Engine Active", "var(--accent-green)");
                 showProgressBar(false);
             } catch (err) {
                 const errorMsg = (err && err.message) ? err.message : String(err);
@@ -1387,16 +1411,23 @@
             await bootActiveModel();
         };
 
-        // BUILD GEMMA 4 PROMPT WITH OFFICIAL <|turn> AND <turn|> TOKENS + MULTI-TURN MEMORY
-        function buildGemma4Prompt(latestUserQuery) {
+        function buildGemmaPrompt(latestUserQuery) {
             const recentTurns = chatHistory.slice(-(SITE_CONFIG.maxMemoryTurns - 1));
-            let prompt = `<|turn>system\n${SITE_CONFIG.systemPrompt}<turn|>\n`;
+            let prompt = "";
 
-            recentTurns.forEach((turn) => {
-                prompt += `<|turn>${turn.role}\n${turn.text}<turn|>\n`;
-            });
+            if (recentTurns.length === 0) {
+                prompt += `<start_of_turn>user\n[System Instructions: ${SITE_CONFIG.systemPrompt}]\n\n${latestUserQuery}<end_of_turn>\n<start_of_turn>model\n`;
+            } else {
+                recentTurns.forEach((turn, index) => {
+                    if (index === 0 && turn.role === 'user') {
+                        prompt += `<start_of_turn>user\n[System Instructions: ${SITE_CONFIG.systemPrompt}]\n\n${turn.text}<end_of_turn>\n`;
+                    } else {
+                        prompt += `<start_of_turn>${turn.role}\n${turn.text}<end_of_turn>\n`;
+                    }
+                });
+                prompt += `<start_of_turn>user\n${latestUserQuery}<end_of_turn>\n<start_of_turn>model\n`;
+            }
 
-            prompt += `<|turn>user\n${latestUserQuery}<turn|>\n<|turn>model\n`;
             return prompt;
         }
 
@@ -1442,9 +1473,18 @@
                 return;
             }
 
+            if (!isModelLoaded || !wllamaInstance) {
+                const waitMsg = document.createElement('div');
+                waitMsg.className = 'chat-msg bot';
+                waitMsg.innerText = "* [System]: AI model is still loading—please wait until the top status bar turns green!";
+                chatWindow.appendChild(waitMsg);
+                chatWindow.scrollTop = chatWindow.scrollHeight;
+                return;
+            }
+
             const botMsg = document.createElement('div');
             botMsg.className = 'chat-msg bot';
-            botMsg.innerText = "* [Gemma 4 reasoning...]";
+            botMsg.innerText = "* [AI Specialist thinking...]";
             chatWindow.appendChild(botMsg);
             chatWindow.scrollTop = chatWindow.scrollHeight;
 
@@ -1455,40 +1495,23 @@
 
             if (typeof playTextBlip === 'function') playTextBlip();
 
-            if (!isModelLoaded || !wllamaInstance) {
-                setTimeout(() => {
-                    const fallbackReply = "Greetings! For " + query + ", try checking power cables, restarting the device, or toggling Wi-Fi off and on. If unresolved, type 'submit ticket' to escalate!";
-                    botMsg.innerText = "* [AI IT Specialist]: " + fallbackReply;
-                    chatHistory.push({ role: 'user', text: query });
-                    chatHistory.push({ role: 'model', text: fallbackReply });
-                    resetSendButton();
-                }, 200);
-                return;
-            }
-
             try {
-                const formattedPrompt = buildGemma4Prompt(query);
+                const formattedPrompt = buildGemmaPrompt(query);
                 let tokenCount = 0;
                 let finalResponseText = "";
 
                 await wllamaInstance.createCompletion(formattedPrompt, {
                     nPredict: 140,
-                    temp: 1.0,
-                    top_p: 0.95,
-                    top_k: 64,
+                    temp: 0.4,
                     penalty_repeat: 1.1,
                     onNewToken: (token, piece, currentText) => {
                         if (abortGeneration) {
                             throw new Error("GENERATION_CANCELLED");
                         }
-                        if (currentText.includes("<turn|>")) {
+                        if (currentText.includes("<end_of_turn>")) {
                             abortGeneration = true;
                         }
-                        // Strip Gemma 4 control tokens if any leak into output
-                        finalResponseText = currentText
-                            .replace(/<\|channel>thought[\s\S]*?<channel\|>/g, "")
-                            .replace(/<turn\|>/g, "")
-                            .trim();
+                        finalResponseText = currentText.replace(/<end_of_turn>/g, "").trim();
                         botMsg.innerText = "* [AI IT Specialist]:\n" + finalResponseText;
 
                         tokenCount++;
@@ -1537,9 +1560,7 @@
             if (el) el.style.width = `${pct}%`;
         }
 
-        window.addEventListener('DOMContentLoaded', () => {
-            bootActiveModel();
-        });
+        bootActiveModel();
     </script>
 </body>
 </html>
