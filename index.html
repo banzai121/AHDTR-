@@ -1354,7 +1354,7 @@
                 const wllama = await initWllama();
                 updateAIStatus("Connecting to Gemma 3 1B...", "#ffff55");
 
-                await wllama.loadModelFromHF(SITE_CONFIG.hfRepo, SITE_CONFIG.hfFile, {
+                await wllama.loadModelFromUrl(SITE_CONFIG.hfRepo, SITE_CONFIG.hfFile, {
                     n_ctx: SITE_CONFIG.contextSize,
                     n_threads: 1,
                     progressCallback: ({ loaded, total }) => {
