@@ -1349,9 +1349,10 @@
               const modelUrl = `https://huggingface.co/${SITE_CONFIG.hfRepo}/resolve/main/${SITE_CONFIG.hfFile}`;
 
                 await wllama.loadModelFromUrl(modelUrl, {
-                    n_ctx: SITE_CONFIG.contextSize,
-                    n_threads: 1,
-                    progressCallback: ({ loaded, total }) => {
+                   await wllama.loadModelFromUrl(modelUrl, {
+                n_ctx: 1024,
+                n_threads: Math.min(navigator.hardwareConcurrency || 2, 4),
+                progressCallback: ({ loaded, total }) => {
                         if (total > 0) {
                             const pct = Math.round((loaded / total) * 100);
                             setProgressBar(pct);
@@ -1492,11 +1493,12 @@
             try {
                 const formattedPrompt = buildGemmaPrompt(query);
                 let tokenCount = 0;
-                let finalResponseText = "";
 
-                await wllamaInstance.createCompletion({
-                    prompt: formattedPrompt, 
-                    nPredict: 140,
+                botMsg.innerText = "* [AI Specialist: Sending prompt to Gemma 3...]";
+
+                const result = await wllamaInstance.createCompletion({
+                    prompt: formattedPrompt,
+                    nPredict: 60,
                     sampling: {
                         temp: 0.4,
                         penalty_repeat: 1.1,
@@ -1505,21 +1507,34 @@
                         if (abortGeneration) {
                             throw new Error("GENERATION_CANCELLED");
                         }
-                        if (currentText.includes("<end_of_turn>")) {
-                            finalResponseText = currentText.replace(/<end_of_turn>/g, "").trim();
-                            botMsg.innerText = "* [AI IT Specialist]:\n" + finalResponseText;
-                            abortGeneration = true;
-                            return;
-                        }
-                        finalResponseText = currentText.trim();
-                        botMsg.innerText = "* [AI IT Specialist]:\n" + finalResponseText;
-
                         tokenCount++;
-                        if (tokenCount % 4 === 0) {
+
+                        if (typeof currentText === "string" && currentText.length > 0) {
+                            finalResponseText = currentText;
+                        } else if (typeof piece === "string") {
+                            finalResponseText += piece;
+                        }
+                        finalResponseText = finalResponseText.replace(/<end_of_turn>/g, "").trim();
+
+                        if (finalResponseText) {
+                            botMsg.innerText = "* [AI IT Specialist]:\n" + finalResponseText;
+                        } else {
+                            botMsg.innerText = `* [Generating... ${tokenCount} tokens received]`;
+                        }
+
+                        if (tokenCount % 2 === 0) {
                             chatWindow.scrollTop = chatWindow.scrollHeight;
                         }
                     }
                 });
+
+                if (!finalResponseText) {
+                    const fallbackText = (typeof result === "string") ? result : (result?.text || "");
+                    finalResponseText = fallbackText.replace(/<end_of_turn>/g, "").trim();
+                }
+
+                botMsg.innerText = "* [AI IT Specialist]:\n" + (finalResponseText || `(Finished, 0 tokens. Raw result: ${JSON.stringify(result)})`);
+                chatWindow.scrollTop = chatWindow.scrollHeight;
 
                 chatHistory.push({ role: 'user', text: query });
                 chatHistory.push({ role: 'model', text: finalResponseText });
