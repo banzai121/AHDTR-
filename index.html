@@ -1502,16 +1502,21 @@
 
                 await wllamaInstance.createCompletion(formattedPrompt, {
                     nPredict: 140,
-                    temp: 0.4,
-                    penalty_repeat: 1.1,
+                    sampling: {
+                        temp: 0.4,
+                        penalty_repeat: 1.1,
+                    },
                     onNewToken: (token, piece, currentText) => {
                         if (abortGeneration) {
                             throw new Error("GENERATION_CANCELLED");
                         }
                         if (currentText.includes("<end_of_turn>")) {
+                            finalResponseText = currentText.replace(/<end_of_turn>/g, "").trim();
+                            botMsg.innerText = "* [AI IT Specialist]:\n" + finalResponseText;
                             abortGeneration = true;
+                            return;
                         }
-                        finalResponseText = currentText.replace(/<end_of_turn>/g, "").trim();
+                        finalResponseText = currentText.trim();
                         botMsg.innerText = "* [AI IT Specialist]:\n" + finalResponseText;
 
                         tokenCount++;
@@ -1525,9 +1530,12 @@
                 chatHistory.push({ role: 'model', text: finalResponseText });
             } catch (err) {
                 if (err.message === "GENERATION_CANCELLED") {
-                    botMsg.innerText += "\n\n* [ Generation Stopped by User ]";
+                    if (!finalResponseText) {
+                        botMsg.innerText += "\n\n* [ Generation Stopped by User ]";
+                    }
                 } else {
-                    botMsg.innerText = `* [AI IT Specialist]: Step 1: Restart the device. Step 2: Check network/Wi-Fi connection. If unresolved, type 'submit ticket' to escalate to human staff.`;
+                    const errMsg = (err && err.message) ? err.message : String(err);
+                    botMsg.innerText = `* [Engine Error]: ${errMsg}`;
                 }
             }
 
