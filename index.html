@@ -1271,22 +1271,13 @@ async function syncToCloud() {
         })();
     </script>
 
-    <!-- WEBLLM WEBGPU LOCAL LLM ENGINE + GEMMA 4 E2B + MULTI-TURN MEMORY + 15-MINUTE CHAT SLA -->
-    <script type="module">
-        import * as webllm from "https://esm.run/@mlc-ai/web-llm";
-
+   <!-- CLOUDFLARE WORKERS AI CHAT + MULTI-TURN MEMORY + 15-MINUTE CHAT SLA -->
+    <script>
         const SITE_CONFIG = {
-            Name: "default",
-            modelId: "gemma-2-2b-it-q4f32_1-MLC",
-            maxMemoryTurns: 3,
-            systemPrompt: " You are a multi model (LLM chat bot and cloud bot to create and route helpdesk tickets) for an AI powered IT chat bot. heres the rules: 1. if a device cannot be fixed by the user you must ask a few more details then tell the user to say 'submit ticket' which will save chat and create a ticket using it. 2. for hardware issues like damaged keys, screen, or mouse please suggest troubleshooting options if problem can be fixed at home if not tell them to say 'submit ticket' 3 for software problems give them 2-3 suggestins to troublshoot if that doesnt work tell the user to say submit ticket, 4. keep replies as short as possible while still helping and getting message across"
+            maxMemoryTurns: 3
         };
 
-        let engine = null;
-        let isModelLoaded = false;
         let isGenerating = false;
-
-        // 15-MINUTE CHAT SLA TIMER TRACKING
         let chatStartTime = null;
         let timerInterval = null;
         let chatHistory = [];
@@ -1336,40 +1327,17 @@ async function syncToCloud() {
                 reason
             };
 
-            if (!isModelLoaded || !engine || !transcript) return fallback;
+            if (!transcript) return fallback;
 
             try {
-                const res = await engine.chat.completions.create({
-                    messages: [
-                        {
-                            role: "system",
-                            content: `You are an IT ticket sorter. Return ONLY valid JSON with these exact keys:
-{"title":"short 5-8 word issue title","category":"Hardware|Software|Network|Account Access","desc":"concise summary of the problem","tried":"what was already attempted","priority":"P1|P2|P3|P4"}
-Priority rules: P1 = outage/down/security/crash, P2 = wifi/vpn/login/mfa/slow, P3 = standard issue, P4 = minor question.`
-                        },
-                        { role: "user", content: transcript }
-                    ],
-                    temperature: 0.1,
-                    max_tokens: 200
+                const res = await fetch(`${CLOUD_API_URL}/api/draft-ticket`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ transcript, reason })
                 });
-
-                const raw = res.choices[0]?.message?.content || "";
-                const match = raw.match(/\{[\s\S]*\}/);
-                if (!match) return fallback;
-
-                const parsed = JSON.parse(match[0]);
-                const validCategories = ["Hardware", "Software", "Network", "Account Access"];
-                const validPriorities = ["P1", "P2", "P3", "P4"];
-
-               return {
-                    title: parsed.title || fallback.title,
-                    category: validCategories.includes(parsed.category) ? parsed.category : "Hardware",
-                    desc: parsed.desc || fallback.desc,
-                    tried: parsed.tried || fallback.tried,
-                    priority: validPriorities.includes(parsed.priority) ? parsed.priority : "P3",
-                    transcript,
-                    reason
-                };
+                if (!res.ok) return fallback;
+                const draft = await res.json();
+                return { ...draft, transcript, reason: draft.reason || reason };
             } catch (err) {
                 console.warn("AI draft fallback used:", err);
                 return fallback;
@@ -1400,7 +1368,6 @@ Priority rules: P1 = outage/down/security/crash, P2 = wifi/vpn/login/mfa/slow, P
                     <button class="btn" style="margin-top: 8px;" onclick="confirmChatTicket()">CONFIRM &amp; SUBMIT TICKET</button>
                 </div>
             `;
-
             chatWindow.scrollTop = chatWindow.scrollHeight;
         }
 
@@ -1411,15 +1378,15 @@ Priority rules: P1 = outage/down/security/crash, P2 = wifi/vpn/login/mfa/slow, P
             const email = prompt("Please enter your email address for ticket updates:", "staff@facility.local") || "chat.user@helpdesk.local";
 
             const autoTicket = {
-           title: `[Auto] ${draft.title}`,
-           email: email,
-          category: draft.category,
-          priority: draft.priority,
-          desc: draft.desc,
-           tried: draft.tried,
-          transcript: draft.transcript,
-         reason: draft.reason
-};
+                title: `[Auto] ${draft.title}`,
+                email: email,
+                category: draft.category,
+                priority: draft.priority,
+                desc: draft.desc,
+                tried: draft.tried,
+                transcript: draft.transcript,
+                reason: draft.reason
+            };
 
             if (typeof window.createTicket === 'function') {
                 await window.createTicket(null, autoTicket);
@@ -1427,62 +1394,23 @@ Priority rules: P1 = outage/down/security/crash, P2 = wifi/vpn/login/mfa/slow, P
             window._pendingAutoDraft = null;
         };
 
-        async function bootActiveModel() {
-            showProgressBar(true);
-            isModelLoaded = false;
-
-            if (!navigator.gpu) {
-                updateAIStatus("❌ WebGPU not supported in this browser (use latest Chrome/Edge)", "#ff5555");
-                showProgressBar(false);
-                return;
-            }
-
-            try {
-                updateAIStatus(`Connecting to ${SITE_CONFIG.modelId}...`, "#ffff55");
-                engine = await webllm.CreateMLCEngine(SITE_CONFIG.modelId, {
-                    initProgressCallback: (report) => {
-                        if (report.progress !== undefined) {
-                            setProgressBar(Math.round(report.progress * 100));
-                        }
-                        updateAIStatus(report.text, "#ffff55");
-                    }
-                });
-
-                isModelLoaded = true;
-                updateAIStatus(`✓ ${SITE_CONFIG.modelId} Engine Active`, "var(--accent-green)");
-                showProgressBar(false);
-            } catch (err) {
-                const errorMsg = (err && err.message) ? err.message : String(err);
-                updateAIStatus("❌ AI Engine Error: " + errorMsg, "#ff5555");
-                showProgressBar(false);
-            }
-        }
-
-        window.resetToDefaultModel = async function() {
+        window.resetToDefaultModel = function() {
             chatHistory = [];
-            if (engine) {
-                await engine.resetChat();
-            }
-            await bootActiveModel();
+            updateAIStatus("✓ Cloud AI Active (Phone & Desktop Ready)", "var(--accent-green)");
         };
 
         window.handleChatSubmit = async function(e) {
             if (e) e.preventDefault();
+            if (isGenerating) return;
+
             const inputEl = document.getElementById('chatInput');
             const sendBtn = document.getElementById('sendBtn');
-
-            if (isGenerating) {
-                if (engine) engine.interruptGenerate();
-                return;
-            }
-
             const query = inputEl.value.trim();
             if (!query) return;
 
             startChatSlaTimer();
 
             const chatWindow = document.getElementById('chatWindow');
-
             const userMsg = document.createElement('div');
             userMsg.className = 'chat-msg user';
             userMsg.innerText = query;
@@ -1497,15 +1425,6 @@ Priority rules: P1 = outage/down/security/crash, P2 = wifi/vpn/login/mfa/slow, P
                 return;
             }
 
-            if (!isModelLoaded || !engine) {
-                const waitMsg = document.createElement('div');
-                waitMsg.className = 'chat-msg bot';
-                waitMsg.innerText = "* [System]: AI model is still loading—please wait until the top status bar turns green!";
-                chatWindow.appendChild(waitMsg);
-                chatWindow.scrollTop = chatWindow.scrollHeight;
-                return;
-            }
-
             const botMsg = document.createElement('div');
             botMsg.className = 'chat-msg bot';
             botMsg.innerText = "* [AI Specialist thinking...]";
@@ -1513,46 +1432,51 @@ Priority rules: P1 = outage/down/security/crash, P2 = wifi/vpn/login/mfa/slow, P
             chatWindow.scrollTop = chatWindow.scrollHeight;
 
             isGenerating = true;
-            sendBtn.innerText = "STOP [X]";
-            sendBtn.classList.add("btn-stop");
+            sendBtn.innerText = "SENDING...";
+            sendBtn.disabled = true;
 
             if (typeof playTextBlip === 'function') playTextBlip();
 
-            let finalResponseText = "";
+            // Hard-coded safety net (saves Cloudflare AI quota on physical damage)
+            const isPhysicalDamage = /\b(broke|broken|cracked|shattered|water|spilled|dropped|missing key)\b/i.test(query);
+            if (isPhysicalDamage) {
+                const msg = "Please type 'submit ticket' so our IT staff can help repair or replace your device.";
+                botMsg.innerText = "* [AI IT Specialist]:\n" + msg;
+                chatHistory.push({ role: 'user', text: query });
+                chatHistory.push({ role: 'model', text: msg });
+                resetSendButton();
+                return;
+            }
 
             try {
                 const messages = [
-                    { role: "system", content: SITE_CONFIG.systemPrompt },
-                    ...chatHistory.slice(-SITE_CONFIG.maxMemoryTurns).map(turn => ({
+                    ...chatHistory.slice(-SITE_CONFIG.maxMemoryTurns * 2).map(turn => ({
                         role: turn.role === 'model' ? 'assistant' : 'user',
                         content: turn.text
                     })),
                     { role: "user", content: query }
                 ];
 
-                const chunks = await engine.chat.completions.create({
-                    messages,
-                    temperature: 0.2,
-                    max_tokens: 180,
-                    stream: true
+                const res = await fetch(`${CLOUD_API_URL}/api/chat`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ messages })
                 });
 
-                for await (const chunk of chunks) {
-                    const delta = chunk.choices[0]?.delta?.content || "";
-                    finalResponseText += delta;
-                    botMsg.innerText = "* [AI IT Specialist]:\n" + finalResponseText;
-                    chatWindow.scrollTop = chatWindow.scrollHeight;
-                }
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
-                if (finalResponseText.trim()) {
+                const reply = (data.reply || "").trim();
+                botMsg.innerText = "* [AI IT Specialist]:\n" + (reply || "(No response returned)");
+                chatWindow.scrollTop = chatWindow.scrollHeight;
+
+                if (reply) {
                     chatHistory.push({ role: 'user', text: query });
-                    chatHistory.push({ role: 'model', text: finalResponseText.trim() });
-                } else {
-                    botMsg.innerText = "* [AI IT Specialist]:\n(No response returned)";
+                    chatHistory.push({ role: 'model', text: reply });
                 }
             } catch (err) {
                 const errMsg = (err && err.message) ? err.message : String(err);
-                botMsg.innerText = `* [Engine Error]: ${errMsg}`;
+                botMsg.innerText = `* [Cloud Chat Error]: ${errMsg}`;
             }
 
             resetSendButton();
@@ -1562,7 +1486,7 @@ Priority rules: P1 = outage/down/security/crash, P2 = wifi/vpn/login/mfa/slow, P
             const sendBtn = document.getElementById('sendBtn');
             isGenerating = false;
             sendBtn.innerText = "SEND";
-            sendBtn.classList.remove("btn-stop");
+            sendBtn.disabled = false;
         }
 
         function updateAIStatus(msg, color) {
@@ -1578,12 +1502,8 @@ Priority rules: P1 = outage/down/security/crash, P2 = wifi/vpn/login/mfa/slow, P
             if (el) el.style.display = show ? 'block' : 'none';
         }
 
-        function setProgressBar(pct) {
-            const el = document.getElementById('progressBarFill');
-            if (el) el.style.width = `${pct}%`;
-        }
-
-        bootActiveModel();
+        updateAIStatus("✓ Cloud AI Active (Phone & Desktop Ready)", "var(--accent-green)");
+        showProgressBar(false);
     </script>
 </body>
 </html>
