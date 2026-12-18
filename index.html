@@ -785,27 +785,33 @@
         }
 
         // CLOUDFLARE D1 CLOUD SYNC
-async function syncFromCloud() {
+aasync function syncFromCloud() {
     try {
-        const res = await fetch(`${CLOUD_API_URL}/api/state/helpdesk_state`);
-        if (res.ok) {
-            const data = await res.json();
+        // 1. Keep users & audio settings synced from state blob
+        const stateRes = await fetch(`${CLOUD_API_URL}/api/state/helpdesk_state`);
+        if (stateRes.ok) {
+            const data = await stateRes.json();
             if (data.value) {
                 appState.users = data.value.users || [];
-                appState.tickets = data.value.tickets || [];
                 if (data.value.audioState) {
                     appState.audioState = data.value.audioState;
                     applyAudioState();
                 }
-                renderTickets();
                 renderStaffList();
             }
+        }
+
+        // 2. Pull ONLY active tickets from D1
+        const tktRes = await fetch(`${CLOUD_API_URL}/api/tickets`);
+        if (tktRes.ok) {
+            appState.tickets = await tktRes.json();
+            renderTickets();
         }
     } catch (err) {
         console.error("Cloudflare sync error:", err);
     }
 }
-
+        
 async function syncToCloud() {
     try {
         await fetch(`${CLOUD_API_URL}/api/state/helpdesk_state`, {
@@ -1070,8 +1076,17 @@ async function syncToCloud() {
                 reason: autoData ? (autoData.reason || "User Requested Escalation") : "Manual Submission"
             };
 
-            appState.tickets.unshift(newTicket);
-            await syncToCloud();
+           const res = await fetch(`${CLOUD_API_URL}/api/tickets`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(newTicket)
+            });
+
+            if (res.ok) {
+                appState.tickets.unshift(newTicket);
+            } else {
+                console.error("Failed to save ticket to D1:", await res.text());
+            }
 
 
             // Open Receipt Modal for User
@@ -1111,14 +1126,28 @@ async function syncToCloud() {
         }
 
 
-        async function deleteTicket(id) {
+     async function deleteTicket(id) {
             playTextBlip();
-            if (!confirm("* Mark ticket as resolved / remove from queue?")) return;
-            appState.tickets = appState.tickets.filter(t => String(t.id) !== String(id));
-            await syncToCloud();
-            renderTickets();
-        }
+            if (!confirm("* Mark ticket as resolved? (Archived in D1 for training)")) return;
 
+            try {
+                const res = await fetch(`${CLOUD_API_URL}/api/tickets/${id}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status: 'Resolved' })
+                });
+
+                if (res.ok) {
+                    // Remove from local UI queue only; D1 keeps the row
+                    appState.tickets = appState.tickets.filter(t => String(t.id) !== String(id));
+                    renderTickets();
+                } else {
+                    alert("* Error resolving ticket in D1.");
+                }
+            } catch (err) {
+                console.error("Resolve error:", err);
+            }
+        }
 
         function renderTickets() {
             const container = document.getElementById('ticketListContainer');
@@ -1276,6 +1305,7 @@ async function syncToCloud() {
                 desc: transcript || "Escalated chat session.",
                 tried: "Attempted 15-minute AI Specialist Chat self-service",
                 priority: "P3",
+                transcript,
                 reason
             };
 
@@ -1304,12 +1334,13 @@ Priority rules: P1 = outage/down/security/crash, P2 = wifi/vpn/login/mfa/slow, P
                 const validCategories = ["Hardware", "Software", "Network", "Account Access"];
                 const validPriorities = ["P1", "P2", "P3", "P4"];
 
-                return {
+               return {
                     title: parsed.title || fallback.title,
                     category: validCategories.includes(parsed.category) ? parsed.category : "Hardware",
                     desc: parsed.desc || fallback.desc,
                     tried: parsed.tried || fallback.tried,
                     priority: validPriorities.includes(parsed.priority) ? parsed.priority : "P3",
+                    transcript,
                     reason
                 };
             } catch (err) {
