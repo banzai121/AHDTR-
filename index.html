@@ -1150,52 +1150,79 @@ async function syncToCloud() {
         }
 
         function renderTickets() {
-            const container = document.getElementById('ticketListContainer');
-            if (appState.tickets.length === 0) {
-                container.innerHTML = `<div style="color: #888; padding: 10px;">* Active ticket queue is currently empty.</div>`;
-                return;
-            }
+    const container = document.getElementById('ticketListContainer');
+    if (appState.tickets.length === 0) {
+        container.innerHTML = `<div style="color: #888; padding: 10px;">* Active ticket queue is currently empty.</div>`;
+        return;
+    }
 
-            // Auto-sort by priority (P1 -> P4), then soonest SLA due time
-            const prioRank = { P1: 1, P2: 2, P3: 3, P4: 4 };
-            const sorted = [...appState.tickets].sort((a, b) => {
-                const rankA = prioRank[(a.priority || "P3").slice(0, 2).toUpperCase()] || 3;
-                const rankB = prioRank[(b.priority || "P3").slice(0, 2).toUpperCase()] || 3;
-                if (rankA !== rankB) return rankA - rankB;
-                return (a.slaDue || 0) - (b.slaDue || 0);
-            });
+    const prioInfoMap = {
+        P1: { label: "P1 - Critical", badge: "p1-badge", hrs: 1 },
+        P2: { label: "P2 - High",     badge: "p2-badge", hrs: 4 },
+        P3: { label: "P3 - Standard", badge: "p3-badge", hrs: 24 },
+        P4: { label: "P4 - Low",      badge: "p4-badge", hrs: 72 }
+    };
 
-            container.innerHTML = sorted.map(t => {
-                const diff = t.slaDue - Date.now();
-                let timerStr = "Breached!";
-                if (diff > 0) {
-                    const hrs = Math.floor(diff / (1000 * 60 * 60));
-                    const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-                    timerStr = `${hrs}h ${mins}m remaining`;
-                }
+    const getSlaDue = (t) => {
+        if (t.slaDue) return Number(t.slaDue);
+        const prio = (t.priority || "P3").slice(0, 2).toUpperCase();
+        const hrs = (prioInfoMap[prio] || prioInfoMap.P3).hrs;
+        let createdMs = Date.now();
+        if (t.created_at) {
+            const iso = t.created_at.includes("T") ? t.created_at : t.created_at.replace(" ", "T");
+            const withTz = /(Z|[+-]\d{2}:\d{2})$/.test(iso) ? iso : iso + "Z";
+            const parsed = new Date(withTz).getTime();
+            if (!Number.isNaN(parsed)) createdMs = parsed;
+        }
+        return createdMs + hrs * 60 * 60 * 1000;
+    };
 
-                return `
-                    <div class="ticket-item">
-                        <div style="flex: 1;">
-                            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 6px; flex-wrap: wrap;">
-                                <strong style="color: var(--accent-yellow); font-size: 1.3rem;">[${t.tktNum}] ${t.title}</strong>
-                                <span class="${t.badgeClass}">${t.priorityLabel}</span>
-                            </div>
-                            <p style="color: #ccc; margin-bottom: 6px;">${t.desc}</p>
-                            <div style="font-size: 1rem; color: #aaa;">
-                                <strong>Tried Previously:</strong> ${t.tried}<br>
-                                <strong>Contact:</strong> ${t.email} | <strong>Category:</strong> ${t.category}
-                            </div>
-                            <div style="font-size: 0.95rem; color: var(--accent-cyan); margin-top: 6px;">
-                                ⏳ SLA Target: ${timerStr}
-                            </div>
-                        </div>
-                        <button class="btn btn-danger" onclick="deleteTicket('${t.id}')">RESOLVE</button>
-                    </div>
-                `;
-            }).join('');
+    const prioRank = { P1: 1, P2: 2, P3: 3, P4: 4 };
+    const sorted = [...appState.tickets].sort((a, b) => {
+        const rankA = prioRank[(a.priority || "P3").slice(0, 2).toUpperCase()] || 3;
+        const rankB = prioRank[(b.priority || "P3").slice(0, 2).toUpperCase()] || 3;
+        if (rankA !== rankB) return rankA - rankB;
+        return getSlaDue(a) - getSlaDue(b);
+    });
+
+    container.innerHTML = sorted.map(t => {
+        const tktNum = t.tktNum || t.tkt_num || t.id;
+        const desc = t.desc || t.description || "(No description)";
+        const prio = (t.priority || "P3").slice(0, 2).toUpperCase();
+        const info = prioInfoMap[prio] || prioInfoMap.P3;
+        const prioLabel = t.priorityLabel || info.label;
+        const badgeClass = t.badgeClass || info.badge;
+        const slaDue = getSlaDue(t);
+
+        const diff = slaDue - Date.now();
+        let timerStr = "Breached!";
+        if (diff > 0) {
+            const hrs = Math.floor(diff / (1000 * 60 * 60));
+            const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+            timerStr = `${hrs}h ${mins}m remaining`;
         }
 
+        return `
+            <div class="ticket-item">
+                <div style="flex: 1;">
+                    <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 6px; flex-wrap: wrap;">
+                        <strong style="color: var(--accent-yellow); font-size: 1.3rem;">[${tktNum}] ${t.title}</strong>
+                        <span class="${badgeClass}">${prioLabel}</span>
+                    </div>
+                    <p style="color: #ccc; margin-bottom: 6px;">${desc}</p>
+                    <div style="font-size: 1rem; color: #aaa;">
+                        <strong>Tried Previously:</strong> ${t.tried || "None"}<br>
+                        <strong>Contact:</strong> ${t.email} | <strong>Category:</strong> ${t.category}
+                    </div>
+                    <div style="font-size: 0.95rem; color: var(--accent-cyan); margin-top: 6px;">
+                        ⏳ SLA Target: ${timerStr}
+                    </div>
+                </div>
+                <button class="btn btn-danger" onclick="deleteTicket('${t.id}')">RESOLVE</button>
+            </div>
+        `;
+    }).join('');
+}
         // Live SLA Timer Refresh
         setInterval(renderTickets, 30000);
 
@@ -1250,9 +1277,9 @@ async function syncToCloud() {
 
         const SITE_CONFIG = {
             Name: "default",
-            modelId: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
+            modelId: "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
             maxMemoryTurns: 3,
-            systemPrompt: " You are a multi model (LLM chat bot and cloud bot to create and route helpdesk tickets) for an AI powered IT chat bot. heres the rules: 1. if a device cannot be fixed by the user you must ask a few more details then tell the user to say 'submit ticket' which will save chat and create a ticket using it. 2. for hardware issues like damaged keys, screen, or mouse please suggest troubleshooting options if problem can be fixed at home if not tell them to say 'submit ricket' 3 for software problems give them 2-3 suggestins to troublshoot if that doesnt work tell the user to say submit ticket, 4. keep replies as short as possible while still helping and getting message across"
+            systemPrompt: " You are a multi model (LLM chat bot and cloud bot to create and route helpdesk tickets) for an AI powered IT chat bot. heres the rules: 1. if a device cannot be fixed by the user you must ask a few more details then tell the user to say 'submit ticket' which will save chat and create a ticket using it. 2. for hardware issues like damaged keys, screen, or mouse please suggest troubleshooting options if problem can be fixed at home if not tell them to say 'submit ticket' 3 for software problems give them 2-3 suggestins to troublshoot if that doesnt work tell the user to say submit ticket, 4. keep replies as short as possible while still helping and getting message across"
         };
 
         let engine = null;
@@ -1505,7 +1532,7 @@ Priority rules: P1 = outage/down/security/crash, P2 = wifi/vpn/login/mfa/slow, P
 
                 const chunks = await engine.chat.completions.create({
                     messages,
-                    temperature: 0.4,
+                    temperature: 0.2,
                     max_tokens: 180,
                     stream: true
                 });
