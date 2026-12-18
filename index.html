@@ -1349,8 +1349,9 @@
               const modelUrl = `https://huggingface.co/${SITE_CONFIG.hfRepo}/resolve/main/${SITE_CONFIG.hfFile}`;
 
                 await wllama.loadModelFromUrl(modelUrl, {
-                n_ctx: 1024,
+                n_ctx: 512,
                 n_threads: 1,
+                useCache: false,
                 progressCallback: ({ loaded, total }) => {
                         if (total > 0) {
                             const pct = Math.round((loaded / total) * 100);
@@ -1406,24 +1407,20 @@
         };
 
         function buildGemmaPrompt(latestUserQuery) {
-            const recentTurns = chatHistory.slice(-(SITE_CONFIG.maxMemoryTurns - 1));
-            let prompt = "";
-
-            if (recentTurns.length === 0) {
-                prompt += `<start_of_turn>user\n[System Instructions: ${SITE_CONFIG.systemPrompt}]\n\n${latestUserQuery}<end_of_turn>\n<start_of_turn>model\n`;
-            } else {
-                recentTurns.forEach((turn, index) => {
-                    if (index === 0 && turn.role === 'user') {
-                        prompt += `<start_of_turn>user\n[System Instructions: ${SITE_CONFIG.systemPrompt}]\n\n${turn.text}<end_of_turn>\n`;
-                    } else {
-                        prompt += `<start_of_turn>${turn.role}\n${turn.text}<end_of_turn>\n`;
-                    }
-                });
-                prompt += `<start_of_turn>user\n${latestUserQuery}<end_of_turn>\n<start_of_turn>model\n`;
-            }
-
-            return prompt;
-        }
+            
+    const recentTurns = chatHistory.slice(-(SITE_CONFIG.maxMemoryTurns - 1));
+    let prompt = `<|im_start|>system\n${SITE_CONFIG.systemPrompt}<|im_end|>\n`;
+            
+    recentTurns.forEach(turn => {
+        
+        const role = turn.role === 'model' ? 'assistant' : 'user';
+        prompt += `<|im_start|>${role}\n${turn.text}<|im_end|>\n`;
+        
+    });
+            
+    prompt += `<|im_start|>user\n${latestUserQuery}<|im_end|>\n<|im_start|>assistant\n`;
+    return prompt;
+}
 
         window.handleChatSubmit = async function(e) {
             if (e) e.preventDefault();
