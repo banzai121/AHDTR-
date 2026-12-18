@@ -785,7 +785,7 @@
         }
 
         // CLOUDFLARE D1 CLOUD SYNC
-aasync function syncFromCloud() {
+async function syncFromCloud() {
     try {
         // 1. Keep users & audio settings synced from state blob
         const stateRes = await fetch(`${CLOUD_API_URL}/api/state/helpdesk_state`);
