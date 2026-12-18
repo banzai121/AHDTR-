@@ -1113,8 +1113,16 @@ async function syncToCloud() {
                 return;
             }
 
+            // Auto-sort by priority (P1 -> P4), then soonest SLA due time
+            const prioRank = { P1: 1, P2: 2, P3: 3, P4: 4 };
+            const sorted = [...appState.tickets].sort((a, b) => {
+                const rankA = prioRank[(a.priority || "P3").slice(0, 2).toUpperCase()] || 3;
+                const rankB = prioRank[(b.priority || "P3").slice(0, 2).toUpperCase()] || 3;
+                if (rankA !== rankB) return rankA - rankB;
+                return (a.slaDue || 0) - (b.slaDue || 0);
+            });
 
-            container.innerHTML = appState.tickets.map(t => {
+            container.innerHTML = sorted.map(t => {
                 const diff = t.slaDue - Date.now();
                 let timerStr = "Breached!";
                 if (diff > 0) {
@@ -1123,11 +1131,10 @@ async function syncToCloud() {
                     timerStr = `${hrs}h ${mins}m remaining`;
                 }
 
-
                 return `
                     <div class="ticket-item">
                         <div style="flex: 1;">
-                            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 6px;">
+                            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 6px; flex-wrap: wrap;">
                                 <strong style="color: var(--accent-yellow); font-size: 1.3rem;">[${t.tktNum}] ${t.title}</strong>
                                 <span class="${t.badgeClass}">${t.priorityLabel}</span>
                             </div>
@@ -1140,12 +1147,11 @@ async function syncToCloud() {
                                 ⏳ SLA Target: ${timerStr}
                             </div>
                         </div>
-                        <button class="btn btn-danger" onclick="deleteTicket(${t.id})">RESOLVE</button>
+                        <button class="btn btn-danger" onclick="deleteTicket('${t.id}')">RESOLVE</button>
                     </div>
                 `;
             }).join('');
         }
-
 
         // Live SLA Timer Refresh
         setInterval(renderTickets, 30000);
@@ -1244,43 +1250,106 @@ async function syncToCloud() {
             }, 1000);
         }
 
-        function triggerDraftPreview(reason = "User Requested Escalation") {
+        async function generateTicketDraftWithAI(reason) {
+            const transcript = chatHistory
+                .map(m => `${m.role === 'user' ? 'User' : 'AI'}: ${m.text}`)
+                .join("\n");
+
+            const firstUserMsg = chatHistory.find(m => m.role === 'user');
+            const fallback = {
+                title: firstUserMsg ? firstUserMsg.text.slice(0, 50) : "User Chat Escalation",
+                category: "Hardware",
+                desc: transcript || "Escalated chat session.",
+                tried: "Attempted 15-minute AI Specialist Chat self-service",
+                priority: "P3",
+                reason
+            };
+
+            if (!isModelLoaded || !engine || !transcript) return fallback;
+
+            try {
+                const res = await engine.chat.completions.create({
+                    messages: [
+                        {
+                            role: "system",
+                            content: `You are an IT ticket sorter. Return ONLY valid JSON with these exact keys:
+{"title":"short 5-8 word issue title","category":"Hardware|Software|Network|Account Access","desc":"concise summary of the problem","tried":"what was already attempted","priority":"P1|P2|P3|P4"}
+Priority rules: P1 = outage/down/security/crash, P2 = wifi/vpn/login/mfa/slow, P3 = standard issue, P4 = minor question.`
+                        },
+                        { role: "user", content: transcript }
+                    ],
+                    temperature: 0.1,
+                    max_tokens: 200
+                });
+
+                const raw = res.choices[0]?.message?.content || "";
+                const match = raw.match(/\{[\s\S]*\}/);
+                if (!match) return fallback;
+
+                const parsed = JSON.parse(match[0]);
+                const validCategories = ["Hardware", "Software", "Network", "Account Access"];
+                const validPriorities = ["P1", "P2", "P3", "P4"];
+
+                return {
+                    title: parsed.title || fallback.title,
+                    category: validCategories.includes(parsed.category) ? parsed.category : "Hardware",
+                    desc: parsed.desc || fallback.desc,
+                    tried: parsed.tried || fallback.tried,
+                    priority: validPriorities.includes(parsed.priority) ? parsed.priority : "P3",
+                    reason
+                };
+            } catch (err) {
+                console.warn("AI draft fallback used:", err);
+                return fallback;
+            }
+        }
+
+        async function triggerDraftPreview(reason = "User Requested Escalation") {
             autoEscalated = true;
             const chatWindow = document.getElementById('chatWindow');
 
-            const firstUserMsg = chatHistory.find(m => m.role === 'user');
-            const cleanTitle = firstUserMsg ? firstUserMsg.text.substring(0, 45) : "User Chat Escalation";
-            const summaryDesc = chatHistory.length > 0
-                ? chatHistory.map(m => `${m.role === 'user' ? 'User' : 'AI'}: ${m.text}`).join(" | ")
-                : "Escalated chat session.";
+            const thinkingMsg = document.createElement('div');
+            thinkingMsg.className = 'chat-msg bot';
+            thinkingMsg.innerText = "* [AI DRAFT]: Analyzing chat history to fill out and sort your ticket...";
+            chatWindow.appendChild(thinkingMsg);
+            chatWindow.scrollTop = chatWindow.scrollHeight;
 
-            const draftMsg = document.createElement('div');
-            draftMsg.className = 'chat-msg bot';
-            draftMsg.innerHTML = `
-                <div>* [AI DRAFT]: Review details before submitting to human IT staff:</div>
-                <div style="border: 2px dashed var(--accent-yellow); padding: 8px; margin-top: 6px; background: #111;">
-                    <div><strong>TITLE:</strong> ${cleanTitle}</div>
-                    <div><strong>REASON:</strong> ${reason}</div>
-                    <button class="btn" style="margin-top: 8px;" onclick="confirmChatTicket('${cleanTitle.replace(/'/g, "\\'")}', '${summaryDesc.replace(/'/g, "\\'")}')">CONFIRM & SUBMIT TICKET</button>
+            const draft = await generateTicketDraftWithAI(reason);
+            window._pendingAutoDraft = draft;
+
+            thinkingMsg.innerHTML = `
+                <div>* [AI DRAFT READY] — Review before sending to human IT staff:</div>
+                <div style="border: 2px dashed var(--accent-yellow); padding: 10px; margin-top: 6px; background: #111; line-height: 1.5;">
+                    <div><strong>TITLE:</strong> ${draft.title}</div>
+                    <div><strong>CATEGORY:</strong> ${draft.category} | <strong>PRIORITY:</strong> <span style="color: var(--accent-cyan);">${draft.priority}</span></div>
+                    <div><strong>SUMMARY:</strong> ${draft.desc}</div>
+                    <div><strong>TRIED:</strong> ${draft.tried}</div>
+                    <div><strong>REASON:</strong> ${draft.reason}</div>
+                    <button class="btn" style="margin-top: 8px;" onclick="confirmChatTicket()">CONFIRM &amp; SUBMIT TICKET</button>
                 </div>
             `;
 
-            chatWindow.appendChild(draftMsg);
             chatWindow.scrollTop = chatWindow.scrollHeight;
         }
 
-        window.confirmChatTicket = function(title, transcript) {
+        window.confirmChatTicket = async function() {
+            const draft = window._pendingAutoDraft;
+            if (!draft) return;
+
+            const email = prompt("Please enter your email address for ticket updates:", "staff@facility.local") || "chat.user@helpdesk.local";
+
             const autoTicket = {
-                title: `[Escalated] ${title}`,
-                email: prompt("Please enter your email address for ticket updates:", "staff@facility.local") || "chat.user@helpdesk.local",
-                category: "Hardware",
-                desc: `Transcript History:\n${transcript}`,
-                tried: "Attempted 15-minute AI Specialist Chat self-service"
+                title: `[Auto] ${draft.title}`,
+                email: email,
+                category: draft.category,
+                desc: draft.desc,
+                tried: draft.tried
             };
 
             if (typeof window.createTicket === 'function') {
-                window.createTicket(null, autoTicket);
+                await window.createTicket(null, autoTicket);
             }
+            window._pendingAutoDraft = null;
         };
 
         async function bootActiveModel() {
