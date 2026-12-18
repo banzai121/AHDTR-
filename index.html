@@ -1111,7 +1111,7 @@ async function syncToCloud() {
         }
 
 
-        aasync function deleteTicket(id) {
+        async function deleteTicket(id) {
             playTextBlip();
             if (!confirm("* Mark ticket as resolved / remove from queue?")) return;
             appState.tickets = appState.tickets.filter(t => String(t.id) !== String(id));
