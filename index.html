@@ -1486,6 +1486,8 @@
 
             if (typeof playTextBlip === 'function') playTextBlip();
 
+            let finalResponseText = "";
+
             try {
                 const formattedPrompt = buildGemmaPrompt(query);
                 let tokenCount = 0;
