@@ -1252,7 +1252,7 @@ async function syncToCloud() {
             facilityName: "Care Facility IT Helpdesk",
             modelId: "Llama-3.2-1B-Instruct-q4f32_1-MLC",
             maxMemoryTurns: 3,
-            systemPrompt: "You are a concise IT helpdesk bot, please direct users to use you accordingly, help user troubleshoot any problems. If user says unresolved please say type 'submit ticket' (only instruct to submit ticket if the user has chatted with you about Tech problems and troubleshooting tips arent helping)."
+            systemPrompt: "You are a multimodal AI help desk ticket router, your main goal is to understand and help troubleshoot any tech problems they may have, You are only to give them sugggestions to fix their devices themselves and if the suggestions dont work you are to promp them to say 'submit ticket' this loggs chat and creats a ticket for a human it staff to hadle the problem."
         };
 
         let engine = null;
