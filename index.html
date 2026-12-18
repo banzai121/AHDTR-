@@ -1011,11 +1011,10 @@ async function syncToCloud() {
 
 
         // TICKET SUBMISSION (WITH EMAIL & TKT-#### CONFIRMATION)
-        async function createTicket(e, autoData = null) {
+     async function createTicket(e, autoData = null) {
             if (e) e.preventDefault();
             
             let title, email, category, desc, tried;
-
 
             if (autoData) {
                 title = autoData.title;
@@ -1031,13 +1030,27 @@ async function syncToCloud() {
                 tried = document.getElementById('ticketTried').value.trim() || "Basic reboot";
             }
 
-
             if (!title || !email || !category || !desc) return;
 
-
             const tktNum = "TKT-" + Math.floor(1000 + Math.random() * 9000);
-            const prioData = calculateTicketPriority(title, desc);
+            let prioData = calculateTicketPriority(title, desc);
 
+            const prioMap = {
+                P1: { label: "P1 - Critical", badge: "badge-p1", slaHours: 1 },
+                P2: { label: "P2 - High",     badge: "badge-p2", slaHours: 4 },
+                P3: { label: "P3 - Medium",   badge: "badge-p3", slaHours: 24 },
+                P4: { label: "P4 - Low",      badge: "badge-p4", slaHours: 72 }
+            };
+
+            if (autoData && prioMap[autoData.priority]) {
+                const info = prioMap[autoData.priority];
+                prioData = {
+                    priority: autoData.priority,
+                    priorityLabel: info.label,
+                    badgeClass: info.badge,
+                    slaDue: Date.now() + (info.slaHours * 60 * 60 * 1000)
+                };
+            }
 
             const newTicket = { 
                 id: Date.now(), 
@@ -1052,9 +1065,10 @@ async function syncToCloud() {
                 badgeClass: prioData.badgeClass,
                 slaDue: prioData.slaDue,
                 status: 'OPEN',
-                createdBy: currentUser.username || 'Guest'
+                createdBy: currentUser.username || 'Guest',
+                transcript: autoData ? (autoData.transcript || "") : "",
+                reason: autoData ? (autoData.reason || "User Requested Escalation") : "Manual Submission"
             };
-
 
             appState.tickets.unshift(newTicket);
             await syncToCloud();
@@ -1339,12 +1353,15 @@ Priority rules: P1 = outage/down/security/crash, P2 = wifi/vpn/login/mfa/slow, P
             const email = prompt("Please enter your email address for ticket updates:", "staff@facility.local") || "chat.user@helpdesk.local";
 
             const autoTicket = {
-                title: `[Auto] ${draft.title}`,
-                email: email,
-                category: draft.category,
-                desc: draft.desc,
-                tried: draft.tried
-            };
+           title: `[Auto] ${draft.title}`,
+           email: email,
+          category: draft.category,
+          priority: draft.priority,
+          desc: draft.desc,
+           tried: draft.tried,
+          transcript: draft.transcript,
+         reason: draft.reason
+};
 
             if (typeof window.createTicket === 'function') {
                 await window.createTicket(null, autoTicket);
