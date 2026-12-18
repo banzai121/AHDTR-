@@ -1349,7 +1349,6 @@
               const modelUrl = `https://huggingface.co/${SITE_CONFIG.hfRepo}/resolve/main/${SITE_CONFIG.hfFile}`;
 
                 await wllama.loadModelFromUrl(modelUrl, {
-                   await wllama.loadModelFromUrl(modelUrl, {
                 n_ctx: 1024,
                 n_threads: Math.min(navigator.hardwareConcurrency || 2, 4),
                 progressCallback: ({ loaded, total }) => {
