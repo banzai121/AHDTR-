@@ -1216,8 +1216,8 @@
 
         const SITE_CONFIG = {
             facilityName: "Care Facility IT Helpdesk",
-            hfRepo: "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
-            hfFile: "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+            hfRepo: "ggml-org/gemma-3-1b-it-GGUF",
+            hfFile: "gemma-3-1b-it-Q4_K_M.gguf",
             maxMemoryTurns: 3,
             contextSize: 512,
             systemPrompt: "You are a concise IT helpdesk bot, help user troubleshoot any problems. If user says unresolved please say type 'submit ticket'."
@@ -1407,18 +1407,21 @@
         };
 
         function buildGemmaPrompt(latestUserQuery) {
-            
     const recentTurns = chatHistory.slice(-(SITE_CONFIG.maxMemoryTurns - 1));
-    let prompt = `<|im_start|>system\n${SITE_CONFIG.systemPrompt}<|im_end|>\n`;
-            
-    recentTurns.forEach(turn => {
-        
-        const role = turn.role === 'model' ? 'assistant' : 'user';
-        prompt += `<|im_start|>${role}\n${turn.text}<|im_end|>\n`;
-        
-    });
-            
-    prompt += `<|im_start|>user\n${latestUserQuery}<|im_end|>\n<|im_start|>assistant\n`;
+    let prompt = "";
+
+    if (recentTurns.length === 0) {
+        prompt += `<start_of_turn>user\n[System Instructions: ${SITE_CONFIG.systemPrompt}]\n\n${latestUserQuery}<end_of_turn>\n<start_of_turn>model\n`;
+    } else {
+        recentTurns.forEach((turn, index) => {
+            if (index === 0 && turn.role === 'user') {
+                prompt += `<start_of_turn>user\n[System Instructions: ${SITE_CONFIG.systemPrompt}]\n\n${turn.text}<end_of_turn>\n`;
+            } else {
+                prompt += `<start_of_turn>${turn.role}\n${turn.text}<end_of_turn>\n`;
+            }
+        });
+        prompt += `<start_of_turn>user\n${latestUserQuery}<end_of_turn>\n<start_of_turn>model\n`;
+    }
     return prompt;
 }
 
