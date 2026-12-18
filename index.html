@@ -679,11 +679,7 @@
 
     <!-- UI GOVERNANCE & JSONBIN CLOUD SYNC SCRIPT -->
     <script>
-        const JSONBIN_CONFIG = {
-            BIN_ID: '6ac684b6ffd5d1605356c326',
-            API_KEY: '\$2a\$10\$hJLz5ET2NvIq3Fqy2oG6mefWXtKUFQr7XubSl0ak1XpUJfP50D8kW',
-            get URL() { return `https://api.jsonbin.io/v3/b/${this.BIN_ID}`; }
-        };
+        const CLOUD_API_URL = "https://helpdesk-api.shawntezf1-b7e.workers.dev";
 
 
         let currentUser = { role: 'guest', username: '' };
@@ -791,46 +787,39 @@
             alert("* Cloud BGM URL updated! All visitors will hear the new track.");
         }
 
-
-        // JSONBIN CLOUD SYNC
-        async function syncFromCloud() {
-             try {
-                const res = await fetch(JSONBIN_CONFIG.URL, {
-                    headers: { 'X-Master-Key': JSONBIN_CONFIG.API_KEY }
-                });
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data.record) {
-                        appState.users = data.record.users || appState.users;
-                        appState.tickets = data.record.tickets || [];
-                        if (data.record.audioState) {
-                            appState.audioState = data.record.audioState;
-                            applyAudioState();
-                        }
-                        renderTickets();
-                        renderStaffList();
-                    }
+        // CLOUDFLARE D1 CLOUD SYNC
+async function syncFromCloud() {
+    try {
+        const res = await fetch(`${CLOUD_API_URL}/api/state/helpdesk_state`);
+        if (res.ok) {
+            const data = await res.json();
+            if (data.value) {
+                appState.users = data.value.users || [];
+                appState.tickets = data.value.tickets || [];
+                if (data.value.audioState) {
+                    appState.audioState = data.value.audioState;
+                    applyAudioState();
                 }
-            } catch (err) {
-                console.error("Cloud sync error:", err);
+                renderTickets();
+                renderStaffList();
             }
         }
+    } catch (err) {
+        console.error("Cloudflare sync error:", err);
+    }
+}
 
-
-        async function syncToCloud() {
-            try {
-                await fetch(JSONBIN_CONFIG.URL, {
-                    method: 'PUT',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-Master-Key': JSONBIN_CONFIG.API_KEY
-                    },
-                    body: JSON.stringify(appState)
-                });
-            } catch (err) {
-                console.error("Cloud push error:", err);
-            }
-        }
+async function syncToCloud() {
+    try {
+        await fetch(`${CLOUD_API_URL}/api/state/helpdesk_state`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ value: appState })
+        });
+    } catch (err) {
+        console.error("Cloudflare push error:", err);
+    }
+}
 
 
         // NAVIGATION TABS
