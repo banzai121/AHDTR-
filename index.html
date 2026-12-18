@@ -1209,59 +1209,26 @@
         })();
     </script>
 
-    <!-- WLLAMA WASM LOCAL LLM ENGINE + GEMMA 3 1B + MULTI-TURN MEMORY + 15-MINUTE CHAT SLA -->
+    <!-- WEBLLM WEBGPU LOCAL LLM ENGINE + GEMMA 4 E2B + MULTI-TURN MEMORY + 15-MINUTE CHAT SLA -->
     <script type="module">
-       import { Wllama } from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/index.js';
-       import WasmFromCDN from 'https://cdn.jsdelivr.net/npm/@wllama/wllama@4.0.0/esm/wasm-from-cdn.js';
+        import * as webllm from "https://esm.run/@mlc-ai/web-llm";
 
         const SITE_CONFIG = {
             facilityName: "Care Facility IT Helpdesk",
-            hfRepo: "ggml-org/gemma-3-1b-it-GGUF",
-            hfFile: "gemma-3-1b-it-Q4_K_M.gguf",
+            modelId: "gemma-4-E2B-it-q4f16_1-MLC",
             maxMemoryTurns: 3,
-            contextSize: 512,
             systemPrompt: "You are a concise IT helpdesk bot, help user troubleshoot any problems. If user says unresolved please say type 'submit ticket'."
         };
 
-        let wllamaInstance = null;
+        let engine = null;
         let isModelLoaded = false;
         let isGenerating = false;
-        let abortGeneration = false;
 
         // 15-MINUTE CHAT SLA TIMER TRACKING
         let chatStartTime = null;
         let timerInterval = null;
         let chatHistory = [];
         let autoEscalated = false;
-
-        // CYCLING UNDERTALE REFUSAL DIALOGUE
-        const REFUSAL_DIALOGUES = [
-            "* Flowey: Howdy! In this portal, it's TROUBLESHOOT or BE TROUBLESHOOTED! Stick to IT support questions!",
-            "* Sans: geez kid... i'm on break. ask me a computer or hardware question.",
-            "* Papyrus: NYEH HEH HEH! THAT IS NOT AN IT HELPDESK QUESTION! ASK ABOUT HARDWARE OR NETWORK ERRORS!",
-            "* Toriel: My child, please ask a question regarding your computer, tablet, or software issue so we may help you.",
-            "* Undyne: NGAAAAAH! THAT'S NOT A HELPDESK TICKET! ASK AN ACTUAL TECHNICAL QUESTION!"
-        ];
-        let refusalIndex = 0;
-
-        function isOffTopicQuery(text) {
-            if (chatHistory.length > 0) return false;
-
-            const t = text.toLowerCase().trim();
-            const greetings = ["hi", "hello", "hey", "greetings", "howdy", "good morning", "good afternoon", "thanks", "thank you", "help", "support"];
-            if (greetings.includes(t) || greetings.some(g => t.startsWith(g + " ") || t.endsWith(" " + g))) {
-                return false;
-            }
-
-            const techKeywords = [
-                "computer", "pc", "chromebook", "windows", "mac", "ipad", "tablet", "phone",
-                "wifi", "network", "internet", "vpn", "crash", "black", "screen", "error",
-                "login", "password", "mfa", "app", "software", "hardware", "outage", "bug",
-                "boot", "freeze", "slow", "driver", "ticket", "human", "escalate", "agent",
-                "printer", "scanner", "pager", "call light", "cart", "chart", "ehr", "tv", "cable"
-            ];
-            return !techKeywords.some(kw => t.includes(kw));
-        }
 
         function isExplicitTicketRequest(text) {
             const isQuestion = /\b(how|where|can i|what is|way to|should i)\b/i.test(text);
@@ -1330,39 +1297,29 @@
             }
         };
 
-        async function initWllama() {
-    if (!wllamaInstance) {
-        updateAIStatus("Initializing WebAssembly worker...", "#ffff55");
-        wllamaInstance = new Wllama(WasmFromCDN);
-    }
-    return wllamaInstance;
-}
-
         async function bootActiveModel() {
             showProgressBar(true);
             isModelLoaded = false;
 
+            if (!navigator.gpu) {
+                updateAIStatus("❌ WebGPU not supported in this browser (use latest Chrome/Edge)", "#ff5555");
+                showProgressBar(false);
+                return;
+            }
+
             try {
-                const wllama = await initWllama();
-                updateAIStatus("Connecting to Gemma 3 1B...", "#ffff55");
-
-              const modelUrl = `https://huggingface.co/${SITE_CONFIG.hfRepo}/resolve/main/${SITE_CONFIG.hfFile}`;
-
-                await wllama.loadModelFromUrl(modelUrl, {
-                n_ctx: 512,
-                n_threads: 1,
-                useCache: false,
-                progressCallback: ({ loaded, total }) => {
-                        if (total > 0) {
-                            const pct = Math.round((loaded / total) * 100);
-                            setProgressBar(pct);
-                            updateAIStatus(`Streaming AI Engine: ${pct}%`, "#ffff55");
+                updateAIStatus(`Connecting to ${SITE_CONFIG.modelId}...`, "#ffff55");
+                engine = await webllm.CreateMLCEngine(SITE_CONFIG.modelId, {
+                    initProgressCallback: (report) => {
+                        if (report.progress !== undefined) {
+                            setProgressBar(Math.round(report.progress * 100));
                         }
+                        updateAIStatus(report.text, "#ffff55");
                     }
                 });
 
                 isModelLoaded = true;
-                updateAIStatus("✓ Gemma 3 1B Engine Active", "var(--accent-green)");
+                updateAIStatus(`✓ ${SITE_CONFIG.modelId} Engine Active`, "var(--accent-green)");
                 showProgressBar(false);
             } catch (err) {
                 const errorMsg = (err && err.message) ? err.message : String(err);
@@ -1371,59 +1328,13 @@
             }
         }
 
-        window.loadManualGGUF = async function(event) {
-            const file = event.target.files[0];
-            if (!file) return;
-
-            showProgressBar(true);
-            isModelLoaded = false;
-             try {
-                if (wllamaInstance) {
-                    await wllamaInstance.exit();
-                    wllamaInstance = null;
-                }
-                const wllama = await initWllama();
-                updateAIStatus(`Loading ${file.name}...`, "#ffff55");
-                await wllama.loadModel([file], {
-                    n_ctx: SITE_CONFIG.contextSize,
-                    n_threads: 1
-                });
-                isModelLoaded = true;
-                updateAIStatus(`✓ Custom Model Active: ${file.name}`, "var(--accent-green)");
-                showProgressBar(false);
-            } catch (err) {
-                updateAIStatus("❌ Failed to load custom GGUF: " + err.message, "#ff5555");
-                showProgressBar(false);
-            }
-        };
-
         window.resetToDefaultModel = async function() {
-            if (wllamaInstance) {
-                await wllamaInstance.exit();
-                wllamaInstance = null;
-            }
             chatHistory = [];
+            if (engine) {
+                await engine.resetChat();
+            }
             await bootActiveModel();
         };
-
-        function buildGemmaPrompt(latestUserQuery) {
-    const recentTurns = chatHistory.slice(-(SITE_CONFIG.maxMemoryTurns - 1));
-    let prompt = "";
-
-    if (recentTurns.length === 0) {
-        prompt += `<start_of_turn>user\n[System Instructions: ${SITE_CONFIG.systemPrompt}]\n\n${latestUserQuery}<end_of_turn>\n<start_of_turn>model\n`;
-    } else {
-        recentTurns.forEach((turn, index) => {
-            if (index === 0 && turn.role === 'user') {
-                prompt += `<start_of_turn>user\n[System Instructions: ${SITE_CONFIG.systemPrompt}]\n\n${turn.text}<end_of_turn>\n`;
-            } else {
-                prompt += `<start_of_turn>${turn.role}\n${turn.text}<end_of_turn>\n`;
-            }
-        });
-        prompt += `<start_of_turn>user\n${latestUserQuery}<end_of_turn>\n<start_of_turn>model\n`;
-    }
-    return prompt;
-}
 
         window.handleChatSubmit = async function(e) {
             if (e) e.preventDefault();
@@ -1431,7 +1342,7 @@
             const sendBtn = document.getElementById('sendBtn');
 
             if (isGenerating) {
-                abortGeneration = true;
+                if (engine) engine.interruptGenerate();
                 return;
             }
 
@@ -1456,18 +1367,7 @@
                 return;
             }
 
-            if (isOffTopicQuery(query)) {
-                const refusalMsg = document.createElement('div');
-                refusalMsg.className = 'chat-msg bot';
-                refusalMsg.innerText = REFUSAL_DIALOGUES[refusalIndex % REFUSAL_DIALOGUES.length];
-                refusalIndex++;
-                chatWindow.appendChild(refusalMsg);
-                chatWindow.scrollTop = chatWindow.scrollHeight;
-                if (typeof playTextBlip === 'function') playTextBlip();
-                return;
-            }
-
-            if (!isModelLoaded || !wllamaInstance) {
+            if (!isModelLoaded || !engine) {
                 const waitMsg = document.createElement('div');
                 waitMsg.className = 'chat-msg bot';
                 waitMsg.innerText = "* [System]: AI model is still loading—please wait until the top status bar turns green!";
@@ -1483,7 +1383,6 @@
             chatWindow.scrollTop = chatWindow.scrollHeight;
 
             isGenerating = true;
-            abortGeneration = false;
             sendBtn.innerText = "STOP [X]";
             sendBtn.classList.add("btn-stop");
 
@@ -1492,68 +1391,38 @@
             let finalResponseText = "";
 
             try {
-                const formattedPrompt = buildGemmaPrompt(query);
-                let tokenCount = 0;
+                const messages = [
+                    { role: "system", content: SITE_CONFIG.systemPrompt },
+                    ...chatHistory.slice(-SITE_CONFIG.maxMemoryTurns).map(turn => ({
+                        role: turn.role === 'model' ? 'assistant' : 'user',
+                        content: turn.text
+                    })),
+                    { role: "user", content: query }
+                ];
 
-                botMsg.innerText = "* [AI Specialist: Sending prompt to Gemma 3...]";
-
-                const result = await wllamaInstance.createCompletion({
-                    prompt: formattedPrompt,
-                    nPredict: 60,
-                    sampling: {
-                        temp: 0.4,
-                        penalty_repeat: 1.1,
-                    },
-                    onNewToken: (token, piece, currentText) => {
-                        if (abortGeneration) {
-                            throw new Error("GENERATION_CANCELLED");
-                        }
-                        tokenCount++;
-
-                        if (typeof currentText === "string" && currentText.length > 0) {
-                            finalResponseText = currentText;
-                        } else if (typeof piece === "string") {
-                            finalResponseText += piece;
-                        }
-                        finalResponseText = finalResponseText.replace(/<end_of_turn>/g, "").trim();
-
-                        if (finalResponseText) {
-                            botMsg.innerText = "* [AI IT Specialist]:\n" + finalResponseText;
-                        } else {
-                            botMsg.innerText = `* [Generating... ${tokenCount} tokens received]`;
-                        }
-
-                        if (tokenCount % 2 === 0) {
-                            chatWindow.scrollTop = chatWindow.scrollHeight;
-                        }
-                    }
+                const chunks = await engine.chat.completions.create({
+                    messages,
+                    temperature: 0.4,
+                    max_tokens: 180,
+                    stream: true
                 });
 
-                if (!finalResponseText) {
-                    const fallbackText =
-                        result?.choices?.[0]?.text ??
-                        (typeof result === "string" ? result : (result?.text || ""));
-                    finalResponseText = fallbackText
-                        .replace(/<end_of_turn>/g, "")
-                        .replace(/<\|im_end\|>/g, "")
-                        .trim();
+                for await (const chunk of chunks) {
+                    const delta = chunk.choices[0]?.delta?.content || "";
+                    finalResponseText += delta;
+                    botMsg.innerText = "* [AI IT Specialist]:\n" + finalResponseText;
+                    chatWindow.scrollTop = chatWindow.scrollHeight;
                 }
 
-                botMsg.innerText = "* [AI IT Specialist]:\n" + (finalResponseText || "(No response returned)");
-                
-                chatWindow.scrollTop = chatWindow.scrollHeight;
-
-                chatHistory.push({ role: 'user', text: query });
-                chatHistory.push({ role: 'model', text: finalResponseText });
-            } catch (err) {
-                if (err.message === "GENERATION_CANCELLED") {
-                    if (!finalResponseText) {
-                        botMsg.innerText += "\n\n* [ Generation Stopped by User ]";
-                    }
+                if (finalResponseText.trim()) {
+                    chatHistory.push({ role: 'user', text: query });
+                    chatHistory.push({ role: 'model', text: finalResponseText.trim() });
                 } else {
-                    const errMsg = (err && err.message) ? err.message : String(err);
-                    botMsg.innerText = `* [Engine Error]: ${errMsg}`;
+                    botMsg.innerText = "* [AI IT Specialist]:\n(No response returned)";
                 }
+            } catch (err) {
+                const errMsg = (err && err.message) ? err.message : String(err);
+                botMsg.innerText = `* [Engine Error]: ${errMsg}`;
             }
 
             resetSendButton();
@@ -1562,7 +1431,6 @@
         function resetSendButton() {
             const sendBtn = document.getElementById('sendBtn');
             isGenerating = false;
-            abortGeneration = false;
             sendBtn.innerText = "SEND";
             sendBtn.classList.remove("btn-stop");
         }
