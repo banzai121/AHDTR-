@@ -1350,7 +1350,7 @@
 
                 await wllama.loadModelFromUrl(modelUrl, {
                 n_ctx: 1024,
-                n_threads: 1
+                n_threads: 1,
                 progressCallback: ({ loaded, total }) => {
                         if (total > 0) {
                             const pct = Math.round((loaded / total) * 100);
